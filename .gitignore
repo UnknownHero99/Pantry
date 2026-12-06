@@ -1,0 +1,11 @@
+node_modules
+build
+.svelte-kit
+data
+.env
+esphome/secrets.yaml
+esphome/.esphome
+esphome/sim/scan.fifo
+# Wall scanner firmware built by esphome/tools/build-firmware.sh, for uploading in the app
+esphome/firmware/
+.claude/

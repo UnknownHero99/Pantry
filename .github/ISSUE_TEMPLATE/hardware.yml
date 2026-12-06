@@ -1,0 +1,17 @@
+name: Wall scanner hardware
+description: Building the wall scanner, other boards or scanner modules, the enclosure.
+labels: [hardware]
+body:
+  - type: input
+    id: board
+    attributes:
+      label: Board and scanner module
+      placeholder: e.g. Guition JC4880P443C + GROW GM67
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What you're trying to do, and where you're stuck
+    validations:
+      required: true

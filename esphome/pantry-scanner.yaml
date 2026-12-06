@@ -1,0 +1,620 @@
+# Pantry wall scanner
+#   Guition JC4880P443C (ESP32-P4, with an ESP32-C6 for Wi-Fi; 4.3" 480x800 IPS
+#   turned to landscape, GT911 capacitive touch)
+#   + a GROW GM67 barcode scanner, a small speaker and a WS2812 LED module on the
+#     board's own connectors. No custom board needed.
+#
+# Wiring (board connector → module):
+#   The 1.25 mm 4-pin socket marked 5V, IO26, IO27, GND
+#                         → GM67 UART (5V, TX, RX, GND), pin for pin: a straight
+#                           cable (GM67 TX → IO26, GM67 RX → IO27)
+#   Speaker socket, 1.25 mm 2-pin  → an 8 ohm 1-2 W speaker (the board's ES8311 audio
+#                                    chip and amplifier drive it)
+#   JP1, the 2x13 2.54 mm header:
+#     pins 2, 4, 6:  3.3V, GND, GPIO33 → LED: VCC, GND, DIN
+#     pins 16, 14:   3.3V, GND         → a SparkFun scanner's 3V3 instead (it runs on 3.3 V)
+# Flash and logs go over the USB-C marked full speed (USB Serial/JTAG), so the
+# scanner can stay plugged in.
+#
+# Scanner setup (scan the config barcodes in its manual once):
+#   UART output, 9600 baud, continuous/induction mode, add CR suffix; silent mode,
+#   since the speaker does the beeping.
+#
+# This file is the hardware; the screens live in pantry-ui.yaml (+ pantry_ui.h).
+# No hardware yet? pantry-sim.yaml runs the same screens in a desktop window.
+# On the Sunton ESP32-8048S043C instead: pantry-sunton.yaml.
+
+substitutions:
+  name: pantry-scanner
+  server: !secret pantry_server       # the pantry app, e.g. http://192.168.1.10:5190 (secrets.yaml)
+  token: !secret pantry_token         # device token: app → More → Users & devices
+  location: Pantry                     # where this unit hangs; used for products with no usual place yet
+  timezone: Europe/Ljubljana           # for the clock
+  # First values of the settings on the web page (they're changed there after that):
+  sleep_after: "60"                    # seconds without a touch or scan: the screen dims (at night the scanner sleeps too)
+  scanner_baud: "9600"                 # GM67 / GM65 default; set a SparkFun DE2120 to 9600 too, or change this
+  # Night: the scanner sleeps while the screen does, so nothing scans in the dark by
+  # accident; a tap on the screen wakes both. Hours, 0-23.
+  night_from: "23"
+  night_until: "6"
+  # Early ESP32-P4 chips (revision v1.x) need a build for them. The first USB flash
+  # prints "Chip is ESP32-P4 (revision v1.3)" or similar: below v3.0, set this to "true".
+  engineering_sample: "false"
+  # The panel is portrait; this turns it (and touch) to landscape. Upside down? 270.
+  rotation: "90"
+
+esphome:
+  name: ${name}
+  friendly_name: Pantry scanner
+
+# The status LED and scan sounds, the screens and the settings screens (shared with
+# pantry-sim.yaml). No LED or speaker? Drop feedback, and the speaker section below.
+packages:
+  feedback: !include
+    file: pantry-feedback.yaml
+    vars: { led_pin: GPIO33, led_chipset: WS2812 }
+  ui: !include pantry-ui.yaml
+  settings: !include pantry-settings.yaml
+
+# Added to the lvgl: block in pantry-ui.yaml.
+lvgl:
+  rotation: ${rotation}
+  # The P4 rotates each redrawn area with its PPA and waits for it. Pressing "It was
+  # there, fix count" redrew an area the PPA never finished: the loop hung and the
+  # watchdog restarted the board. Areas rounded to 32 px keep the PPA's blocks aligned.
+  draw_rounding: 32
+
+esp32:
+  variant: esp32p4
+  engineering_sample: ${engineering_sample}
+  cpu_frequency: 360MHz   # 400 MHz is still experimental on the P4 in ESPHome
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: hex
+  speed: 200MHz
+
+# Logs go to the USB-C (and over Wi-Fi).
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+# The P4 has no radio: Wi-Fi is the ESP32-C6 next to it, over SDIO.
+esp32_hosted:
+  variant: ESP32C6
+  reset_pin: GPIO54
+  active_high: true
+  clk_pin: GPIO18
+  cmd_pin: GPIO19
+  d0_pin: GPIO14
+  d1_pin: GPIO15
+  d2_pin: GPIO16
+  d3_pin: GPIO17
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Awake all the time: with power saving the radio naps between the router's beacons,
+  # and every answer from the server waited up to a few hundred ms for it. It's on mains.
+  power_save_mode: none
+
+api:
+  encryption:
+    key: !secret api_key
+
+# OTA uses the API encryption key.
+ota:
+  - platform: esphome
+  # "Install firmware" on its page (POST /update, behind the page's password).
+  - platform: web_server
+  # "Install on the scanner" in the app: it downloads the uploaded firmware from the server.
+  - platform: http_request
+
+# The C6 ships with an older ESP-Hosted firmware than ESPHome expects, which
+# can drop Wi-Fi now and then. This offers ESPHome's build of it as an update
+# in Home Assistant (Settings → Devices → Pantry scanner): install it once.
+update:
+  - platform: esp32_hosted
+    name: Wi-Fi co-processor
+    type: http
+    source: https://esphome.github.io/esp-hosted-firmware/manifest/esp32c6.json
+
+# Wi-Fi signal, in Home Assistant and the log: weaker than about -75 dB drops now and
+# then. Shows what an antenna or another spot changes.
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi signal
+    update_interval: 60s
+  - platform: uptime
+    name: Uptime
+    entity_category: diagnostic
+
+# Status and settings on a web page of the scanner's own, http://<its address>/ (user
+# admin, password web_password in secrets.yaml), as well as in Home Assistant. It can't
+# take a firmware: that goes over the API (and its key) or USB.
+# Its own page, in the Pantry app's look: scanner-page.js draws all of it, on a page
+# that loads nothing else (no ESPHome scripts from the internet, no local copy of them).
+web_server:
+  port: 80
+  version: 3
+  js_url: ""
+  css_url: ""
+  js_include: scanner-page.js
+  log: true
+  auth:
+    username: admin
+    password: !secret web_password
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: IP address
+      entity_category: diagnostic
+    ssid:
+      name: Wi-Fi network
+      entity_category: diagnostic
+    # Keeps the last Wi-Fi scan, for the networks on the settings screen.
+    scan_results:
+      name: Wi-Fi networks nearby
+      internal: true
+  - platform: version
+    name: Firmware
+    hide_timestamp: false
+  - platform: template
+    id: scanner_state
+    name: Scanner
+    icon: mdi:barcode-scan
+  - platform: template
+    id: scanner_rev
+    name: Scanner revision
+    entity_category: diagnostic
+  # For its page: where the Pantry app is.
+  - platform: template
+    name: Pantry server
+    entity_category: diagnostic
+    lambda: 'return std::string("${server}");'
+    update_interval: 1h
+
+binary_sensor:
+  - platform: template
+    name: Server reachable
+    device_class: connectivity
+    lambda: "return id(online);"
+
+number:
+  - platform: template
+    id: night_from_h
+    name: Night from
+    icon: mdi:weather-night
+    entity_category: config
+    unit_of_measurement: h
+    min_value: 0
+    max_value: 23
+    step: 1
+    mode: box
+    initial_value: ${night_from}
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'pantry::set_int("night_from", (int) x);'
+  - platform: template
+    id: night_until_h
+    name: Night until
+    icon: mdi:weather-sunset-up
+    entity_category: config
+    unit_of_measurement: h
+    min_value: 0
+    max_value: 23
+    step: 1
+    mode: box
+    initial_value: ${night_until}
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'pantry::set_int("night_until", (int) x);'
+  # Speaker volume, a setting: on the settings screen, in the app, on the page, in HA.
+  - platform: template
+    id: volume_pct
+    name: Volume
+    icon: mdi:volume-high
+    entity_category: config
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 5
+    mode: slider
+    initial_value: 70
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: |-
+          pantry::set_int("volume", (int) x);
+          id(speaker_out)->set_volume(x / 100.0f);
+
+# How the GM67 reads. Sensing (its automatic induction): its lights stay off until
+# something comes in front, then it reads. Continuous: the light is on all the time and a
+# held code is read twice a second. Auto: Continuous while the screen is awake, Sensing
+# while it's dimmed, so a product held up to a dark screen still wakes it. A setting.
+select:
+  - platform: template
+    id: scanner_mode
+    name: Scanner mode
+    icon: mdi:barcode-scan
+    entity_category: config
+    options: [Auto, Sensing, Continuous]   # Auto first: a saved Sensing (index 0) becomes Auto
+    initial_option: Auto
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'pantry::set_str("scan_mode", x);'
+      - script.execute: send_scanner_mode
+  # How readily sensing mode takes a change in front of it for a product. Too high and the
+  # screen dimming or waking right beside it can be enough to light it up.
+  - platform: template
+    id: scanner_sensitivity
+    name: Scanner sensitivity
+    icon: mdi:motion-sensor
+    entity_category: config
+    options: [High, Medium, Low]
+    initial_option: Medium
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'pantry::set_str("sensitivity", x);'
+      - script.execute: send_scanner_mode
+
+# The scanner's own sounds: its beep on a read (a setting), and on demand.
+button:
+  - platform: template
+    name: Scanner beep
+    icon: mdi:bell-ring
+    on_press:
+      - script.execute: { id: scanner_cmd, cmd: [0x05, 0xE6, 0x04, 0x00, 0x00, 0xFF, 0x11] }
+  - platform: template
+    name: Scanner beep 2
+    icon: mdi:bell-ring-outline
+    on_press:
+      - script.execute: { id: scanner_cmd, cmd: [0x05, 0xE6, 0x04, 0x00, 0x01, 0xFF, 0x10] }
+  - platform: template
+    name: Speaker test
+    icon: mdi:speaker
+    on_press:
+      - script.execute: { id: feedback, kind: "in" }
+  - platform: restart
+    name: Restart
+  # Wi-Fi from its page: the two texts below, then this.
+  - platform: template
+    name: Join Wi-Fi
+    icon: mdi:wifi-arrow-right
+    entity_category: config
+    disabled_by_default: true
+    on_press:
+      - script.execute:
+          id: wifi_join
+          ssid: !lambda "return id(join_ssid).state;"
+          password: !lambda "return id(join_password).state;"
+
+# What its page's Wi-Fi form fills in (hidden in Home Assistant).
+text:
+  - platform: template
+    id: join_ssid
+    name: Join Wi-Fi network
+    entity_category: config
+    disabled_by_default: true
+    mode: text
+    max_length: 32
+    optimistic: true
+  - platform: template
+    id: join_password
+    name: Join Wi-Fi password
+    entity_category: config
+    disabled_by_default: true
+    mode: password
+    max_length: 63
+    optimistic: true
+
+# The clock comes from Home Assistant, or from the internet (NTP) when the scanner isn't
+# in Home Assistant or it's down: both set the same system clock, which the screens read
+# through ha_time. Without a timezone here it would be the build machine's (UTC in Docker).
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: ${timezone}
+  - platform: sntp
+    id: ntp_time
+    timezone: ${timezone}
+
+# ── hardware ────────────────────────────────────────────────────────────
+
+# The scanner is on the socket with IO26/IO27. (CN2 "UART0" turned out to be GPIO21 and
+# GPIO38, measured on a board, and a GM67 on it never got through.)
+uart:
+  - id: scanner_uart
+    tx_pin: GPIO27
+    rx_pin: GPIO26
+    baud_rate: ${scanner_baud}
+    debug:
+      direction: RX
+      dummy_receiver: true
+      after:
+        delimiter: "\r"
+        timeout: 100ms   # also works if the CR suffix isn't enabled
+      sequence:
+        - lambda: |-
+            UARTDebug::log_hex(direction, bytes, ':');   // every read, in the log
+            // The GM67's answers to commands are packets: a length byte (the size without
+            // the 2-byte checksum), then an opcode of 0x80 or more (D0 ACK, D1 NAK, A4
+            // revision). A barcode is plain text, so it never looks like that.
+            if (bytes.size() >= 4 && bytes[0] == bytes.size() - 2 && bytes[1] >= 0x80) {
+              if (bytes[1] == 0xA4) {
+                std::string rev;
+                for (auto b : bytes) if (b >= 32 && b < 127) rev += (char) b;
+                ESP_LOGI("gm67", "Scanner revision: %s", rev.c_str());
+                id(scanner_rev).publish_state(rev);
+              } else {
+                ESP_LOGI("gm67", "Scanner answered %s", bytes[1] == 0xD0 ? "OK" : bytes[1] == 0xD1 ? "NAK" : "?");
+              }
+              return;
+            }
+            std::string code;
+            for (auto b : bytes) if (b > 32 && b < 127) code += (char) b;
+            // Held in front of the window, a code is read and counted about twice a second.
+            if (code.empty()) return;
+            id(ack_tick) = !id(scanner_beeps).state;   // the GM67's own beep already says "read"
+            id(handle_scan)->execute(code);
+
+# Commands to the GM67 (its manual, appendix 6). It may be asleep, so a 0x00 wakes it
+# first; it answers each with a packet the reader above logs instead of scanning.
+# The read mode scanner_power last set for Auto (0 sensing, 1 continuous; -1 none yet).
+globals:
+  - { id: scanner_read_mode, type: int, initial_value: "-1" }
+
+script:
+  # ── settings and Wi-Fi from the settings screens (pantry-settings.yaml) ──
+  # The server's settings onto this board's own entities.
+  - id: !extend apply_board_settings
+    then:
+      - lambda: |-
+          using namespace pantry;
+          auto &s = settings;
+          applying = true;
+          if ((int) id(night_from_h).state != s.night_from) id(night_from_h).make_call().set_value(s.night_from).perform();
+          if ((int) id(night_until_h).state != s.night_until) id(night_until_h).make_call().set_value(s.night_until).perform();
+          if ((int) id(volume_pct).state != s.volume) id(volume_pct).make_call().set_value(s.volume).perform();
+          if (id(scanner_mode).current_option() != s.scan_mode) id(scanner_mode).make_call().set_option(s.scan_mode).perform();
+          if (id(scanner_sensitivity).current_option() != s.sensitivity) id(scanner_sensitivity).make_call().set_option(s.sensitivity).perform();
+          if (id(scanner_beeps).state != s.scanner_beeps) {
+            if (s.scanner_beeps) id(scanner_beeps).turn_on(); else id(scanner_beeps).turn_off();
+          }
+          applying = false;
+
+  # Install the firmware uploaded in the app. The download holds the screen, so a cover
+  # says what's happening first. On success it restarts; on failure it keeps running.
+  - id: !extend fw_update
+    then:
+      - lambda: 'pantry::fw_state = "";'
+      - lvgl.widget.show: fw_cover
+      - delay: 300ms
+      - ota.http_request.flash:
+          url: !lambda 'return std::string("${server}") + pantry::fw_path;'
+          md5: !lambda "return pantry::fw_md5;"
+          username: wall
+          password: ${token}
+      # Still here: it didn't take. Say so in the app at the next check-in.
+      - lambda: |-
+          ESP_LOGW("pantry", "Firmware update failed, kept the one it has");
+          pantry::fw_state = "failed";
+      - lvgl.widget.hide: fw_cover
+      - script.execute: device_sync
+
+  # Join another network. If it can't connect within a minute, it goes back to the one it had.
+  - id: !extend wifi_join
+    then:
+      - lambda: 'pantry::set_text(id(st_wifi_msg), "Connecting to " + ssid + "…");'
+      - wifi.configure:
+          ssid: !lambda "return ssid;"
+          password: !lambda "return password;"
+          save: true
+          timeout: 60s
+          on_connect:
+            - lambda: 'pantry::set_text(id(st_wifi_msg), "Connected to " + pantry::wifi_now().ssid + ".");'
+            - delay: 2s
+            - script.execute: { id: show_section, n: 3 }
+            - lvgl.page.show: { id: settings_page, animation: MOVE_RIGHT, time: 200ms }
+          on_error:
+            - lambda: 'pantry::set_text(id(st_wifi_msg), "Couldn''t connect: back on the network it had. Check the password?");'
+
+  - id: scanner_cmd
+    mode: queued
+    max_runs: 8
+    parameters:
+      cmd: int[]
+    then:
+      - uart.write: { id: scanner_uart, data: [0x00] }
+      - delay: 50ms
+      - lambda: |-
+          std::vector<uint8_t> v(cmd.begin(), cmd.end());
+          id(scanner_uart).write_array(v.data(), v.size());
+      - delay: 150ms
+  # The settings, kept by the scanner (written to its memory): the mode it starts in is
+  # Sensing, or Continuous when that's the setting. scanner_power then sets Auto's mode
+  # for the moment, without writing it each time the screen wakes or dims.
+  - id: send_scanner_mode
+    then:
+      - if:
+          condition:
+            lambda: 'return id(scanner_mode).current_option() == std::string("Continuous");'
+          then:
+            - script.execute: { id: scanner_cmd, cmd: [0x07, 0xC6, 0x04, 0x08, 0x00, 0x8A, 0x04, 0xFE, 0x99] }   # continuous
+          else:
+            - script.execute: { id: scanner_cmd, cmd: [0x07, 0xC6, 0x04, 0x08, 0x00, 0x8A, 0x09, 0xFE, 0x94] }   # automatic induction
+      - lambda: "id(scanner_read_mode) = -1;"   # scanner_power sends the mode for now again
+      # its white light and its red aiming line only while it reads, never always on
+      - script.execute: { id: scanner_cmd, cmd: [0x08, 0xC6, 0x04, 0x08, 0x00, 0xF2, 0x02, 0x00, 0xFE, 0x32] }
+      - script.execute: { id: scanner_cmd, cmd: [0x08, 0xC6, 0x04, 0x08, 0x00, 0xF2, 0x03, 0x00, 0xFE, 0x31] }
+      - lambda: |-
+          auto o = id(scanner_sensitivity).current_option();
+          std::vector<int> c = o == std::string("High") ? std::vector<int>{0x08, 0xC6, 0x04, 0x08, 0x00, 0xF2, 0x04, 0x01, 0xFE, 0x2F}
+                             : o == std::string("Low")  ? std::vector<int>{0x08, 0xC6, 0x04, 0x08, 0x00, 0xF2, 0x04, 0x03, 0xFE, 0x2D}
+                                                        : std::vector<int>{0x08, 0xC6, 0x04, 0x08, 0x00, 0xF2, 0x04, 0x02, 0xFE, 0x2E};
+          id(scanner_cmd)->execute(c);
+
+  # At night while the screen sleeps the scanner sleeps too: light off, ~10 mA. While the
+  # UNDO list is open it only stops scanning (a stray read would land mid-undo), so it's
+  # back at once. Otherwise it reads: in Auto, Continuous while the screen is awake and
+  # Sensing while it's dimmed. A command only when something changes; scanner_cmd's 0x00
+  # wakes it first. Run every second, and on a touch straight after waking the screen.
+  - id: scanner_power
+    then:
+      - lambda: |-
+          if (millis() < 15000) return;   // after the setup at start
+          auto t = id(ha_time).now();
+          int from = (int) id(night_from_h).state, until = (int) id(night_until_h).state;
+          bool night = t.is_valid() && from != until && (from > until
+              ? (t.hour >= from || t.hour < until)
+              : (t.hour >= from && t.hour < until));
+          enum { ON, OFF, SLEEP };
+          int want = night && id(asleep) ? SLEEP : id(undo_open) ? OFF : ON;
+          static int state = -1;
+          if (want != state) {
+            state = want;
+            const char *what = want == SLEEP ? "asleep: night, screen asleep" : want == OFF ? "off: UNDO list open" : "on";
+            ESP_LOGI("gm67", "Scanner %s", what);
+            id(scanner_state).publish_state(what);
+            id(scanner_cmd)->execute(want == SLEEP ? std::vector<int>{0x04, 0xEB, 0x04, 0x00, 0xFF, 0x0D}   // SLEEP
+                                   : want == OFF   ? std::vector<int>{0x04, 0xEA, 0x04, 0x00, 0xFF, 0x0E}   // SCAN_DISABLE
+                                                   : std::vector<int>{0x04, 0xE9, 0x04, 0x00, 0xFF, 0x0F}); // SCAN_ENABLE
+            if (want == SLEEP) id(scanner_read_mode) = -1;   // set again once it's awake
+          }
+          if (want == SLEEP || id(scanner_mode).current_option() != std::string("Auto")) return;
+          enum { SENSING, CONTINUOUS };
+          int mode = id(asleep) ? SENSING : CONTINUOUS;
+          if (mode == id(scanner_read_mode)) return;
+          id(scanner_read_mode) = mode;
+          ESP_LOGI("gm67", "Scanner mode for now: %s", mode == CONTINUOUS ? "continuous" : "sensing");
+          // A parameter change for now only (status 0x00, not 0x08: not written to its
+          // memory), with its checksum: the two's complement of the sum of the bytes.
+          std::vector<int> c{0x07, 0xC6, 0x04, 0x00, 0x00, 0x8A, mode == CONTINUOUS ? 0x04 : 0x09};
+          int sum = 0;
+          for (int b : c) sum += b;
+          int check = (0x10000 - sum) & 0xFFFF;
+          c.push_back(check >> 8);
+          c.push_back(check & 0xFF);
+          id(scanner_cmd)->execute(c);
+
+# The board sets the scanner up itself at start (and daily, in case it was swapped),
+# so a new or reset GM67 needs no setup barcodes: CR after each code, its beep per the
+# Scanner beeps setting, and its revision in the log, which proves the link works both ways.
+interval:
+  - interval: 24h
+    startup_delay: 8s
+    then:
+      - script.execute: { id: scanner_cmd, cmd: [0x04, 0xA3, 0x04, 0x00, 0xFF, 0x55] }               # revision
+      - script.execute: { id: scanner_cmd, cmd: [0x08, 0xC6, 0x04, 0x08, 0x00, 0xF2, 0x05, 0x02, 0xFE, 0x2D] }   # CR after each code
+      - script.execute: send_scanner_mode
+      - if:
+          condition:
+            lambda: "return id(scanner_beeps).state;"
+          then:
+            - script.execute: { id: scanner_cmd, cmd: [0x07, 0xC6, 0x04, 0x08, 0x00, 0x38, 0x01, 0xFE, 0xEE] }   # beep on a read
+          else:
+            - script.execute: { id: scanner_cmd, cmd: [0x07, 0xC6, 0x04, 0x08, 0x00, 0x38, 0x00, 0xFE, 0xEF] }   # silent
+
+  # Checked every second as well as on a touch (scanner_power, above).
+  - interval: 1s
+    then:
+      - script.execute: scanner_power
+
+# The DSI PHY's 2.5 V supply.
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+
+output:
+  - platform: ledc
+    pin: GPIO23
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: Backlight
+    id: backlight
+    restore_mode: ALWAYS_ON
+    default_transition_length: 300ms
+
+# Touch, the audio codec and the camera share this bus.
+i2c:
+  sda: GPIO7
+  scl: GPIO8
+  frequency: 400kHz
+
+# ── speaker: the board's ES8311 audio chip and amplifier ────────────────
+# pantry-feedback.yaml's scan sounds play here.
+
+i2s_audio:
+  - id: i2s_bus
+    i2s_mclk_pin: GPIO13
+    i2s_bclk_pin: GPIO12
+    i2s_lrclk_pin: GPIO10
+
+audio_dac:
+  - platform: es8311
+    id: codec
+
+speaker:
+  - platform: i2s_audio
+    id: speaker_out
+    i2s_audio_id: i2s_bus
+    i2s_dout_pin: GPIO9
+    dac_type: external
+    audio_dac: codec
+
+# The amplifier's enable pin; on all the time, it only draws a little while silent.
+switch:
+  - platform: gpio
+    id: speaker_amp
+    pin: GPIO11
+    restore_mode: ALWAYS_ON
+    internal: true
+  # A setting: the GM67's own beep on a read, or silent and the speaker beeps alone.
+  - platform: template
+    id: scanner_beeps
+    name: Scanner beeps on a read
+    icon: mdi:volume-high
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - script.execute: { id: scanner_cmd, cmd: [0x07, 0xC6, 0x04, 0x08, 0x00, 0x38, 0x01, 0xFE, 0xEE] }
+    turn_off_action:
+      - script.execute: { id: scanner_cmd, cmd: [0x07, 0xC6, 0x04, 0x08, 0x00, 0x38, 0x00, 0xFE, 0xEF] }
+    on_turn_on:
+      - lambda: 'pantry::set_bool("scanner_beeps", true);'
+    on_turn_off:
+      - lambda: 'pantry::set_bool("scanner_beeps", false);'
+
+rtttl:
+  speaker: speaker_out
+  gain: 60%
+
+# Polled: sources disagree on the touch controller's reset and interrupt pins
+# (GPIO22/21 in the schematic notes, GPIO3 in a working config), so neither is used.
+touchscreen:
+  - platform: gt911
+    id: touch
+    display: main_display
+    update_interval: 50ms
+    on_touch:
+      - script.execute: wake
+      - script.execute: scanner_power   # in the dark: the scanner wakes with the screen
+
+display:
+  - platform: mipi_dsi
+    id: main_display
+    model: JC4880P443
+    byte_order: little_endian
+    update_interval: never
+    auto_clear_enabled: false
+

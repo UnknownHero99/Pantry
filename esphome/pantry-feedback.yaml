@@ -1,0 +1,57 @@
+# Status LED and scan sounds for the wall scanner: what each result looks and sounds
+# like. The sounds play through whatever `rtttl:` the board config provides: the Guition's
+# speaker (pantry-scanner.yaml) or a buzzer (pantry-buzzer.yaml, on the Sunton, the
+# scanner carrier or the mainboard). Included with the LED's pin as vars:
+#
+#   feedback: !include
+#     file: pantry-feedback.yaml
+#     vars: { led_pin: GPIO33, led_chipset: WS2812 }
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: status_led
+    name: Status LED
+    pin: ${led_pin}
+    num_leds: 1
+    chipset: ${led_chipset}
+    channel_colors: GRB
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+
+script:
+  # What a scan sounds and looks like. Called by the UI the moment a code is read
+  # (read), then with the result: out, in, undo, lookup, unknown, empty, count, error,
+  # offline; and find, when the app's "Beep it" asks where the scanner is.
+  - id: !extend feedback   # the UI's empty hook (pantry-ui.yaml)
+    mode: restart
+    then:
+      - lambda: |-
+          // r, g, b; amber while a new barcode is looked up or needs naming, red when it went wrong
+          float c[3] = {1, 0, 0};
+          if (kind == "out" || kind == "count") { c[0] = 0; c[1] = 1; c[2] = 0.2; }
+          else if (kind == "find") { c[0] = 1; c[1] = 0.54; c[2] = 0.45; }
+          else if (kind == "in") { c[0] = 0; c[1] = 0.45; c[2] = 1; }
+          else if (kind == "undo" || kind == "read") { c[0] = 0.6; c[1] = 0.6; c[2] = 0.6; }
+          else if (kind == "lookup" || kind == "unknown") { c[0] = 1; c[1] = 0.5; c[2] = 0; }
+          auto call = id(status_led).turn_on();
+          call.set_brightness(0.6);
+          call.set_rgb(c[0], c[1], c[2]);
+          call.perform();
+      - if:
+          condition:
+            # The lookup's real answer beeps a moment later; the read tick only when the
+            # scanner isn't beeping by itself.
+            lambda: 'return kind != "lookup" && (kind != "read" || id(ack_tick));'
+          then:
+            - rtttl.play:
+                rtttl: !lambda |-
+                  if (kind == "read") return std::string("read:d=64,o=7,b=200:c");
+                  if (kind == "count") return std::string("count:d=32,o=6,b=180:g7");
+                  if (kind == "find") return std::string("find:d=8,o=6,b=180:c,e,g,c7,p,c,e,g,c7");
+                  if (kind == "out") return std::string("out:d=32,o=6,b=180:e7");
+                  if (kind == "in") return std::string("in:d=32,o=6,b=180:c7,e7");
+                  if (kind == "undo") return std::string("undo:d=32,o=6,b=180:e7,c7");
+                  if (kind == "unknown") return std::string("new:d=16,o=6,b=160:a,e");
+                  return std::string("err:d=8,o=5,b=140:c,p,c");
+      - delay: !lambda 'return kind == "out" || kind == "in" || kind == "undo" || kind == "read" || kind == "count" ? 1500 : 4000;'
+      - light.turn_off: status_led

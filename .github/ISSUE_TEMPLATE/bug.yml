@@ -1,0 +1,34 @@
+name: Something doesn't work
+description: The app or the wall scanner did something it shouldn't.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Phone app
+        - Wall scanner
+        - Label printer
+        - Home Assistant
+        - Setup / Docker
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The image tag or commit you run (`docker compose images`), and the scanner's firmware if it's about the wall.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`docker logs pantry`, or the scanner's logs. Take out tokens, passwords and addresses first."
+      render: text

@@ -1,0 +1,869 @@
+# The wall scanner's own settings screens (the gear in the status bar), the Wi-Fi
+# join screen, and the check-in with the server that keeps the settings in step with
+# the Pantry app (More › Wall scanner), the scanner's page and Home Assistant.
+# Included next to pantry-ui.yaml by every board and the simulator:
+#
+#   packages:
+#     ui: !include pantry-ui.yaml
+#     settings: !include pantry-settings.yaml
+#
+# Settings live on the server (src/lib/server/devices.js). The scanner checks in every
+# 15 s with POST /api/device: what it is (Wi-Fi, firmware, uptime) and what changed
+# here; it gets everything back when something changed there. The board applies the
+# settings only it has (night hours, scanner mode, beeps, volume) in apply_board_settings,
+# and can switch Wi-Fi in wifi_join; both do nothing here.
+
+globals:
+  - { id: settings_open, type: bool, initial_value: "false" }
+  - { id: section, type: int, initial_value: "0" }
+  - { id: want_restart, type: bool, initial_value: "false" }
+
+lvgl:
+  # Over every page while a new firmware installs: the download holds the screen.
+  top_layer:
+    widgets:
+      - obj:
+          id: fw_cover
+          x: 0
+          y: 0
+          width: 800
+          height: 480
+          bg_opa: COVER
+          bg_color: 0x202020
+          hidden: true
+          layout: { type: flex, flex_flow: column, flex_align_main: center, flex_align_cross: center, pad_row: 16 }
+          widgets:
+            - spinner:
+                width: 72
+                height: 72
+                spin_time: 1s
+                arc_length: 90deg
+                arc_color: 0x3A2A26
+                arc_width: 6
+                indicator:
+                  arc_color: 0xFF8A72
+                  arc_width: 6
+            - label: { text: "Installing new firmware…", text_font: f36b }
+            - label: { text: "It restarts by itself in about a minute. Leave it plugged in.", text_font: f18, text_color: 0xB0B0B0 }
+  pages:
+    - id: settings_page
+      bg_color: 0x202020
+      text_color: 0xF2F1EE
+      scrollable: false
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 800
+            height: 66
+            pad_top: 10
+            pad_left: 20
+            pad_right: 20
+            scrollable: false
+            layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+            widgets:
+              - label: { text: "\U000F0493", text_font: i28, text_color: 0xFF8A72 }
+              - label: { text: "Settings", text_font: f30b }
+              - obj: { flex_grow: 1, height: 1 }
+              - label: { text: "Also in the Pantry app", text_font: f15, text_color: 0xA0A0A0 }
+              - button:
+                  width: 120
+                  height: 48
+                  radius: 14
+                  bg_color: 0xCC4329
+                  widgets:
+                    - label: { text: "Done", align: CENTER, text_font: f22b, text_color: 0xFFFFFF }
+                  on_click:
+                    - script.execute: close_settings
+
+        # Sections
+        - obj:
+            x: 20
+            y: 74
+            width: 200
+            height: 392
+            scrollable: false
+            layout: { type: flex, flex_flow: column, pad_row: 6 }
+            widgets:
+              - button:
+                  id: st_nav0
+                  width: 100%
+                  height: 56
+                  radius: 14
+                  pad_left: 14
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "\U000F0379", text_font: i22 }
+                    - label: { text: "Screen & sound", text_font: f18 }
+                  on_click:
+                    - script.execute: { id: show_section, n: 0 }
+              - button:
+                  id: st_nav1
+                  width: 100%
+                  height: 56
+                  radius: 14
+                  pad_left: 14
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "\U000F0071", text_font: i22 }
+                    - label: { text: "Scanner & place", text_font: f18 }
+                  on_click:
+                    - script.execute: { id: show_section, n: 1 }
+              - button:
+                  id: st_nav2
+                  width: 100%
+                  height: 56
+                  radius: 14
+                  pad_left: 14
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "\U000F0594", text_font: i22 }
+                    - label: { text: "Night", text_font: f18 }
+                  on_click:
+                    - script.execute: { id: show_section, n: 2 }
+              - button:
+                  id: st_nav3
+                  width: 100%
+                  height: 56
+                  radius: 14
+                  pad_left: 14
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "\U000F05A9", text_font: i22 }
+                    - label: { text: "Wi-Fi & server", text_font: f18 }
+                  on_click:
+                    - script.execute: { id: show_section, n: 3 }
+              - button:
+                  id: st_nav4
+                  width: 100%
+                  height: 56
+                  radius: 14
+                  pad_left: 14
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "\U000F02FD", text_font: i22 }
+                    - label: { text: "About", text_font: f18 }
+                  on_click:
+                    - script.execute: { id: show_section, n: 4 }
+
+        - obj:
+            x: 234
+            y: 74
+            width: 546
+            height: 392
+            bg_opa: COVER
+            bg_color: 0x282828
+            radius: 16
+            pad_all: 18
+            scrollable: false
+            widgets:
+              # ── Screen & sound ──
+              - obj:
+                  id: st_sec0
+                  width: 100%
+                  height: 100%
+                  scrollable: false
+                  layout: { type: flex, flex_flow: column, pad_row: 12 }
+                  widgets:
+                    - obj:
+                        width: 100%
+                        height: 64
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "Brightness", width: 128 }
+                          - slider:
+                              id: st_bright
+                              flex_grow: 1
+                              height: 10
+                              min_value: 10
+                              max_value: 100
+                              value: 80
+                              bg_color: 0x404040
+                              indicator: { bg_color: 0xFF8A72 }
+                              knob: { bg_color: 0xF2F1EE, pad_all: 8 }
+                              on_value:
+                                - lambda: 'pantry::set_text(id(st_bright_v), std::to_string((int) lv_slider_get_value(id(st_bright))) + " %");'
+                              on_release:
+                                - lambda: 'pantry::set_int("brightness", (int) lv_slider_get_value(id(st_bright)));'
+                                - script.execute: apply_settings
+                          - label: { id: st_bright_v, text: "", width: 64, text_align: RIGHT, text_font: f22b }
+                    - obj:
+                        width: 100%
+                        height: 64
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "Dims after", width: 128 }
+                          - obj:
+                              flex_grow: 1
+                              height: 64
+                              bg_opa: COVER
+                              bg_color: 0x333333
+                              radius: 12
+                              pad_all: 4
+                              layout: { type: flex, flex_flow: row, pad_column: 4 }
+                              widgets:
+                                - button: { id: st_dim0, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "30 s", align: CENTER }], on_click: [lambda: 'pantry::set_int("sleep_after", 30);', script.execute: apply_settings] }
+                                - button: { id: st_dim1, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "1 min", align: CENTER }], on_click: [lambda: 'pantry::set_int("sleep_after", 60);', script.execute: apply_settings] }
+                                - button: { id: st_dim2, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "2 min", align: CENTER }], on_click: [lambda: 'pantry::set_int("sleep_after", 120);', script.execute: apply_settings] }
+                                - button: { id: st_dim3, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "5 min", align: CENTER }], on_click: [lambda: 'pantry::set_int("sleep_after", 300);', script.execute: apply_settings] }
+                    - obj:
+                        width: 100%
+                        height: 64
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "Volume", width: 128 }
+                          - slider:
+                              id: st_vol
+                              flex_grow: 1
+                              height: 10
+                              min_value: 0
+                              max_value: 100
+                              value: 70
+                              bg_color: 0x404040
+                              indicator: { bg_color: 0xFF8A72 }
+                              knob: { bg_color: 0xF2F1EE, pad_all: 8 }
+                              on_value:
+                                - lambda: 'pantry::set_text(id(st_vol_v), std::to_string((int) lv_slider_get_value(id(st_vol))) + " %");'
+                              on_release:
+                                - lambda: 'pantry::set_int("volume", (int) lv_slider_get_value(id(st_vol)));'
+                                - script.execute: apply_settings
+                                - script.execute: { id: feedback, kind: in }
+                          - label: { id: st_vol_v, text: "", width: 64, text_align: RIGHT, text_font: f22b }
+                    - obj:
+                        width: 100%
+                        height: 64
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - obj:
+                              flex_grow: 1
+                              height: SIZE_CONTENT
+                              layout: { type: flex, flex_flow: column, pad_row: 3 }
+                              widgets:
+                                - label: { text: "Scanner beeps on a read" }
+                                - label: { text: "Off: the speaker plays each result's own sound", text_font: f15, text_color: 0xA0A0A0, width: 100%, long_mode: WRAP }
+                          - switch:
+                              id: st_beeps
+                              width: 68
+                              height: 38
+                              bg_color: 0x404040
+                              indicator:
+                                checked: { bg_color: 0xCC4329 }
+                              knob: { bg_color: 0xF2F1EE }
+                              on_change:
+                                - lambda: 'pantry::set_bool("scanner_beeps", lv_obj_has_state(id(st_beeps), LV_STATE_CHECKED));'
+                                - script.execute: apply_settings
+
+              # ── Scanner & place ──
+              - obj:
+                  id: st_sec1
+                  width: 100%
+                  height: 100%
+                  hidden: true
+                  scrollable: false
+                  layout: { type: flex, flex_flow: column, pad_row: 8 }
+                  widgets:
+                    - obj:
+                        width: 100%
+                        height: 52
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "Reads", width: 110 }
+                          - obj:
+                              flex_grow: 1
+                              height: 52
+                              bg_opa: COVER
+                              bg_color: 0x333333
+                              radius: 12
+                              pad_all: 4
+                              layout: { type: flex, flex_flow: row, pad_column: 4 }
+                              widgets:
+                                - button: { id: st_mode0, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "Auto", align: CENTER }], on_click: [lambda: 'pantry::set_str("scan_mode", "Auto");', script.execute: apply_settings] }
+                                - button: { id: st_mode1, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "On sight", align: CENTER }], on_click: [lambda: 'pantry::set_str("scan_mode", "Sensing");', script.execute: apply_settings] }
+                                - button: { id: st_mode2, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "Always", align: CENTER }], on_click: [lambda: 'pantry::set_str("scan_mode", "Continuous");', script.execute: apply_settings] }
+                    - label: { id: st_mode_help, text: "", width: 100%, long_mode: WRAP, text_font: f15, text_color: 0xA0A0A0, pad_left: 124 }
+                    - obj:
+                        width: 100%
+                        height: 52
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "Sensitivity", width: 110 }
+                          - obj:
+                              flex_grow: 1
+                              height: 52
+                              bg_opa: COVER
+                              bg_color: 0x333333
+                              radius: 12
+                              pad_all: 4
+                              layout: { type: flex, flex_flow: row, pad_column: 4 }
+                              widgets:
+                                - button: { id: st_sens0, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "Low", align: CENTER }], on_click: [lambda: 'pantry::set_str("sensitivity", "Low");', script.execute: apply_settings] }
+                                - button: { id: st_sens1, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "Medium", align: CENTER }], on_click: [lambda: 'pantry::set_str("sensitivity", "Medium");', script.execute: apply_settings] }
+                                - button: { id: st_sens2, flex_grow: 1, height: 100%, radius: 9, widgets: [label: { text: "High", align: CENTER }], on_click: [lambda: 'pantry::set_str("sensitivity", "High");', script.execute: apply_settings] }
+                    - obj:
+                        width: 100%
+                        height: SIZE_CONTENT
+                        pad_top: 8
+                        border_side: TOP
+                        border_width: 1
+                        border_color: 0x363636
+                        layout: { type: flex, flex_flow: column, pad_row: 2 }
+                        widgets:
+                          - label: { text: "This scanner hangs in" }
+                          - label: { text: "New things go here; known ones to their own place.", text_font: f15, text_color: 0xA0A0A0 }
+                    - obj:
+                        width: 100%
+                        height: SIZE_CONTENT
+                        layout: { type: flex, flex_flow: row_wrap, pad_row: 8, pad_column: 8 }
+                        widgets:
+                          - button: { id: st_pl0, width: 49%, height: 48, radius: 12, hidden: true, widgets: [label: { id: st_pl0_l, text: "", align: LEFT_MID, width: 95%, long_mode: DOT }], on_click: [script.execute: { id: pick_home, i: 0 }] }
+                          - button: { id: st_pl1, width: 49%, height: 48, radius: 12, hidden: true, widgets: [label: { id: st_pl1_l, text: "", align: LEFT_MID, width: 95%, long_mode: DOT }], on_click: [script.execute: { id: pick_home, i: 1 }] }
+                          - button: { id: st_pl2, width: 49%, height: 48, radius: 12, hidden: true, widgets: [label: { id: st_pl2_l, text: "", align: LEFT_MID, width: 95%, long_mode: DOT }], on_click: [script.execute: { id: pick_home, i: 2 }] }
+                          - button: { id: st_pl3, width: 49%, height: 48, radius: 12, hidden: true, widgets: [label: { id: st_pl3_l, text: "", align: LEFT_MID, width: 95%, long_mode: DOT }], on_click: [script.execute: { id: pick_home, i: 3 }] }
+                          - button: { id: st_pl4, width: 49%, height: 48, radius: 12, hidden: true, widgets: [label: { id: st_pl4_l, text: "", align: LEFT_MID, width: 95%, long_mode: DOT }], on_click: [script.execute: { id: pick_home, i: 4 }] }
+                          - button: { id: st_pl5, width: 49%, height: 48, radius: 12, hidden: true, widgets: [label: { id: st_pl5_l, text: "", align: LEFT_MID, width: 95%, long_mode: DOT }], on_click: [script.execute: { id: pick_home, i: 5 }] }
+
+              # ── Night ──
+              - obj:
+                  id: st_sec2
+                  width: 100%
+                  height: 100%
+                  hidden: true
+                  scrollable: false
+                  layout: { type: flex, flex_flow: column, pad_row: 18 }
+                  widgets:
+                    - label: { text: "At night the screen shows a dim clock and the scanner sleeps, so nothing scans in the dark by accident. A tap on the screen wakes both.", width: 100%, long_mode: WRAP, text_font: f18, text_color: 0xB0B0B0 }
+                    - obj:
+                        width: 100%
+                        height: 64
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "From", width: 128 }
+                          - button: { width: 64, height: 56, radius: 14, bg_color: 0x404040, widgets: [label: { text: "−", align: CENTER, text_font: f30b }], on_click: [lambda: 'pantry::set_int("night_from", (pantry::settings.night_from + 23) % 24);', script.execute: apply_settings] }
+                          - label: { id: st_nf, text: "", width: 130, text_align: CENTER, text_font: f36b }
+                          - button: { width: 64, height: 56, radius: 14, bg_color: 0x484848, widgets: [label: { text: "+", align: CENTER, text_font: f30b }], on_click: [lambda: 'pantry::set_int("night_from", (pantry::settings.night_from + 1) % 24);', script.execute: apply_settings] }
+                    - obj:
+                        width: 100%
+                        height: 64
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - label: { text: "Until", width: 128 }
+                          - button: { width: 64, height: 56, radius: 14, bg_color: 0x404040, widgets: [label: { text: "−", align: CENTER, text_font: f30b }], on_click: [lambda: 'pantry::set_int("night_until", (pantry::settings.night_until + 23) % 24);', script.execute: apply_settings] }
+                          - label: { id: st_nu, text: "", width: 130, text_align: CENTER, text_font: f36b }
+                          - button: { width: 64, height: 56, radius: 14, bg_color: 0x484848, widgets: [label: { text: "+", align: CENTER, text_font: f30b }], on_click: [lambda: 'pantry::set_int("night_until", (pantry::settings.night_until + 1) % 24);', script.execute: apply_settings] }
+
+              # ── Wi-Fi & server ──
+              - obj:
+                  id: st_sec3
+                  width: 100%
+                  height: 100%
+                  hidden: true
+                  scrollable: false
+                  layout: { type: flex, flex_flow: column, pad_row: 8 }
+                  widgets:
+                    - obj:
+                        width: 100%
+                        height: 62
+                        pad_bottom: 8
+                        border_side: BOTTOM
+                        border_width: 1
+                        border_color: 0x363636
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 14 }
+                        widgets:
+                          - obj:
+                              width: 48
+                              height: 48
+                              radius: 12
+                              bg_opa: COVER
+                              bg_color: 0x333333
+                              widgets:
+                                - label: { id: st_wifi_icon, text: "\U000F05A9", text_font: i28, align: CENTER }
+                          - obj:
+                              flex_grow: 1
+                              height: SIZE_CONTENT
+                              layout: { type: flex, flex_flow: column, pad_row: 2 }
+                              widgets:
+                                - label: { id: st_wifi_name, text: "", text_font: f22b, recolor: true, width: 100%, long_mode: DOT }
+                                - label: { id: st_wifi_info, text: "", text_font: f15, text_color: 0xB0B0B0, recolor: true, width: 100%, long_mode: DOT }
+                    - label: { id: st_nets_title, text: "OTHER NETWORKS", text_font: f15b, text_letter_space: 1, text_color: 0xA0A0A0 }
+                    - button:
+                        id: st_net0
+                        width: 100%
+                        height: 46
+                        radius: 12
+                        bg_color: 0x333333
+                        pad_left: 14
+                        pad_right: 14
+                        hidden: true
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                        widgets:
+                          - label: { id: st_net0_l, text: "", flex_grow: 1, long_mode: DOT }
+                          - label: { id: st_net0_k, text: "\U000F033E", text_font: i22, text_color: 0xA0A0A0 }
+                        on_click:
+                          - script.execute: { id: open_join, i: 0 }
+                    - button:
+                        id: st_net1
+                        width: 100%
+                        height: 46
+                        radius: 12
+                        bg_color: 0x333333
+                        pad_left: 14
+                        pad_right: 14
+                        hidden: true
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                        widgets:
+                          - label: { id: st_net1_l, text: "", flex_grow: 1, long_mode: DOT }
+                          - label: { id: st_net1_k, text: "\U000F033E", text_font: i22, text_color: 0xA0A0A0 }
+                        on_click:
+                          - script.execute: { id: open_join, i: 1 }
+                    - button:
+                        id: st_net2
+                        width: 100%
+                        height: 46
+                        radius: 12
+                        bg_color: 0x333333
+                        pad_left: 14
+                        pad_right: 14
+                        hidden: true
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                        widgets:
+                          - label: { id: st_net2_l, text: "", flex_grow: 1, long_mode: DOT }
+                          - label: { id: st_net2_k, text: "\U000F033E", text_font: i22, text_color: 0xA0A0A0 }
+                        on_click:
+                          - script.execute: { id: open_join, i: 2 }
+                    - button:
+                        id: st_net_other
+                        width: 100%
+                        height: 46
+                        radius: 12
+                        bg_opa: TRANSP
+                        border_width: 2
+                        border_color: 0x444444
+                        pad_left: 14
+                        widgets:
+                          - label: { text: "+ A hidden network, by name…", align: LEFT_MID, text_color: 0xCFCFCC }
+                        on_click:
+                          - script.execute: { id: open_join, i: -1 }
+                    - obj: { flex_grow: 1, width: 1 }
+                    - obj:
+                        width: 100%
+                        height: SIZE_CONTENT
+                        pad_top: 8
+                        border_side: TOP
+                        border_width: 1
+                        border_color: 0x363636
+                        layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                        widgets:
+                          - obj: { id: st_srv_dot, width: 10, height: 10, radius: 5, bg_opa: COVER, bg_color: 0x5CC46E }
+                          - obj:
+                              flex_grow: 1
+                              height: SIZE_CONTENT
+                              layout: { type: flex, flex_flow: column, pad_row: 2 }
+                              widgets:
+                                - label: { text: "Pantry server · ${server}", text_font: f17b, width: 100%, long_mode: DOT }
+                                - label: { id: st_srv_info, text: "", text_font: f15, text_color: 0xA0A0A0 }
+
+              # ── About ──
+              - obj:
+                  id: st_sec4
+                  width: 100%
+                  height: 100%
+                  hidden: true
+                  scrollable: false
+                  layout: { type: flex, flex_flow: column, pad_row: 10 }
+                  widgets:
+                    - label: { id: st_about, text: "", width: 100%, long_mode: WRAP, recolor: true, text_line_space: 10 }
+                    - obj: { flex_grow: 1, width: 1 }
+                    - button:
+                        width: 100%
+                        height: 54
+                        radius: 14
+                        bg_color: 0x3A1F2A
+                        widgets:
+                          - label: { text: "Hold to restart the scanner", align: CENTER, text_color: 0xF5BFD0, text_font: f18 }
+                        on_long_press:
+                          - lambda: "id(want_restart) = true;"
+                          - script.execute: run_commands
+
+    # Joining a network: its name, the password, and an on-screen keyboard
+    - id: wifi_page
+      bg_color: 0x202020
+      text_color: 0xF2F1EE
+      scrollable: false
+      widgets:
+        - obj:
+            x: 0
+            y: 0
+            width: 800
+            height: 64
+            pad_top: 8
+            pad_left: 20
+            pad_right: 20
+            scrollable: false
+            layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+            widgets:
+              - button:
+                  width: 52
+                  height: 48
+                  radius: 14
+                  bg_color: 0x2C2C2C
+                  widgets:
+                    - label: { text: "\U000F0141", text_font: i28, align: CENTER }
+                  on_click:
+                    - lvgl.page.show: { id: settings_page, animation: MOVE_RIGHT, time: 200ms }
+              - label: { text: "Join a network", text_font: f30b, flex_grow: 1 }
+              - button:
+                  width: 150
+                  height: 48
+                  radius: 14
+                  bg_color: 0xCC4329
+                  widgets:
+                    - label: { text: "Connect", align: CENTER, text_font: f22b, text_color: 0xFFFFFF }
+                  on_click:
+                    - script.execute: join_now
+        - obj:
+            x: 20
+            y: 70
+            width: 760
+            height: 116
+            scrollable: false
+            layout: { type: flex, flex_flow: column, pad_row: 8 }
+            widgets:
+              - obj:
+                  width: 100%
+                  height: 52
+                  scrollable: false
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "Network", width: 100, text_color: 0xB0B0B0 }
+                    - textarea:
+                        id: ta_ssid
+                        flex_grow: 1
+                        height: 50
+                        one_line: true
+                        max_length: 32
+                        placeholder_text: "Its name"
+                        text: ""
+                        bg_color: 0x282828
+                        border_width: 2
+                        border_color: 0x404040
+                        radius: 12
+                        text_font: f20
+                        text_color: 0xF2F1EE
+                        focused:
+                          border_color: 0xFF8A72
+                        on_focus:
+                          - lvgl.keyboard.update: { id: kb, textarea: ta_ssid }
+              - obj:
+                  width: 100%
+                  height: 52
+                  scrollable: false
+                  layout: { type: flex, flex_flow: row, flex_align_cross: center, pad_column: 12 }
+                  widgets:
+                    - label: { text: "Password", width: 100, text_color: 0xB0B0B0 }
+                    - textarea:
+                        id: ta_pw
+                        flex_grow: 1
+                        height: 50
+                        one_line: true
+                        password_mode: true
+                        max_length: 63
+                        placeholder_text: "Its password"
+                        text: ""
+                        bg_color: 0x282828
+                        border_width: 2
+                        border_color: 0x404040
+                        radius: 12
+                        text_font: f20
+                        text_color: 0xF2F1EE
+                        focused:
+                          border_color: 0xFF8A72
+                        on_focus:
+                          - lvgl.keyboard.update: { id: kb, textarea: ta_pw }
+                    - button:
+                        width: 88
+                        height: 48
+                        radius: 12
+                        bg_color: 0x3A3A3A
+                        widgets:
+                          - label: { id: lbl_show_pw, text: "Show", align: CENTER }
+                        on_click:
+                          - lambda: |-
+                              bool hidden = lv_textarea_get_password_mode(id(ta_pw));
+                              lv_textarea_set_password_mode(id(ta_pw), !hidden);
+                              pantry::set_text(id(lbl_show_pw), hidden ? "Hide" : "Show");
+        - label:
+            id: st_wifi_msg
+            x: 20
+            y: 192
+            width: 760
+            text: ""
+            text_font: f15
+            text_color: 0xB0B0B0
+            long_mode: DOT
+        - keyboard:
+            id: kb
+            textarea: ta_pw
+            align: BOTTOM_MID
+            y: -6
+            width: 788
+            height: 248
+            bg_color: 0x282828
+            radius: 14
+            pad_all: 6
+            text_font: montserrat_20
+            items:
+              bg_color: 0x3A3A3A
+              text_color: 0xF2F1EE
+              radius: 9
+              # Shift, enter, delete and the like: a step lighter, not LVGL's white
+              checked:
+                bg_color: 0x505050
+                text_color: 0xF2F1EE
+            on_ready:
+              - script.execute: join_now
+
+script:
+  - id: open_settings
+    then:
+      - lambda: "id(settings_open) = true;"
+      - script.execute: { id: show_section, n: !lambda "return id(section);" }
+      - lvgl.page.show: { id: settings_page, animation: MOVE_LEFT, time: 200ms }
+
+  - id: close_settings
+    then:
+      - lambda: "id(settings_open) = false;"
+      - lvgl.page.show: { id: main_page, animation: MOVE_RIGHT, time: 200ms }
+      # What changed here goes to the server now, not at the next check-in.
+      - script.execute: device_sync
+
+  - id: show_section
+    parameters: { n: int }
+    then:
+      - lambda: |-
+          using namespace pantry;
+          id(section) = n;
+          lv_obj_t *secs[] = {id(st_sec0), id(st_sec1), id(st_sec2), id(st_sec3), id(st_sec4)};
+          lv_obj_t *navs[] = {id(st_nav0), id(st_nav1), id(st_nav2), id(st_nav3), id(st_nav4)};
+          for (int i = 0; i < 5; i++) {
+            show(secs[i], i == n);
+            bg(navs[i], i == n ? 0x3A2A26 : 0x202020);
+            fg(navs[i], i == n ? col::BLUE_TEXT : 0xCFCFCC);
+          }
+      - script.execute: paint_settings
+
+  # Every setting and status line on the settings screens, from pantry::settings.
+  - id: paint_settings
+    then:
+      - lambda: |-
+          using namespace pantry;
+          auto &s = settings;
+          auto seg = [](lv_obj_t *b, bool on) {
+            bg(b, on ? col::TEXT : 0x333333);
+            fg(b, on ? col::BG : 0xCFCFCC);
+          };
+          lv_slider_set_value(id(st_bright), s.brightness, LV_ANIM_OFF);
+          set_text(id(st_bright_v), std::to_string(s.brightness) + " %");
+          lv_slider_set_value(id(st_vol), s.volume, LV_ANIM_OFF);
+          set_text(id(st_vol_v), std::to_string(s.volume) + " %");
+          if (s.scanner_beeps) lv_obj_add_state(id(st_beeps), LV_STATE_CHECKED);
+          else lv_obj_remove_state(id(st_beeps), LV_STATE_CHECKED);
+          lv_obj_t *dims[] = {id(st_dim0), id(st_dim1), id(st_dim2), id(st_dim3)};
+          int dv[] = {30, 60, 120, 300};
+          for (int i = 0; i < 4; i++) seg(dims[i], s.sleep_after == dv[i]);
+
+          lv_obj_t *modes[] = {id(st_mode0), id(st_mode1), id(st_mode2)};
+          const char *mv[] = {"Auto", "Sensing", "Continuous"};
+          for (int i = 0; i < 3; i++) seg(modes[i], s.scan_mode == mv[i]);
+          set_text(id(st_mode_help), s.scan_mode == "Auto" ? "All the time while the screen is on; when something comes in front while it's dimmed."
+                                   : s.scan_mode == "Sensing" ? "Its light stays off until something comes in front."
+                                   : "Light always on; a code held there is read twice a second.");
+          lv_obj_t *sens[] = {id(st_sens0), id(st_sens1), id(st_sens2)};
+          const char *sv[] = {"Low", "Medium", "High"};
+          for (int i = 0; i < 3; i++) seg(sens[i], s.sensitivity == sv[i]);
+          lv_obj_t *pls[] = {id(st_pl0), id(st_pl1), id(st_pl2), id(st_pl3), id(st_pl4), id(st_pl5)};
+          lv_obj_t *pll[] = {id(st_pl0_l), id(st_pl1_l), id(st_pl2_l), id(st_pl3_l), id(st_pl4_l), id(st_pl5_l)};
+          // "Pantry" (a space) means its first place: that one is the selected one.
+          int sel = -1;
+          for (int i = 0; i < (int) places.size(); i++)
+            if (places[i] == s.location) sel = i;
+          for (int i = 0; sel < 0 && i < (int) places.size(); i++)
+            if (places[i].rfind(s.location + " ›", 0) == 0) sel = i;
+          for (int i = 0; i < 6; i++) {
+            bool has = i < (int) places.size();
+            show(pls[i], has);
+            if (!has) continue;
+            set_text(pll[i], places[i]);
+            bg(pls[i], i == sel ? 0x3A2A26 : 0x333333);
+            border_width(pls[i], i == sel ? 2 : 0);
+            border(pls[i], col::BLUE_TEXT);
+            fg(pls[i], i == sel ? col::TEXT : 0xCFCFCC);
+          }
+
+          char hh[8];
+          snprintf(hh, sizeof hh, "%02d:00", s.night_from);
+          set_text(id(st_nf), hh);
+          snprintf(hh, sizeof hh, "%02d:00", s.night_until);
+          set_text(id(st_nu), hh);
+
+          auto w = wifi_now();
+          if (w.has) {
+            set_text(id(st_wifi_name), w.ssid + " #5CC46E  CONNECTED#");
+            set_text(id(st_wifi_info), std::to_string(w.rssi) + " dBm, " + (w.rssi < -75 ? "#F2AC44 weak#" : signal_word(w.rssi)) + " · " + w.ip);
+            fg(id(st_wifi_icon), w.rssi >= -67 ? col::GREEN : w.rssi >= -75 ? col::TEXT : col::AMBER);
+          } else {
+            set_text(id(st_wifi_name), "No Wi-Fi");
+            set_text(id(st_wifi_info), "This one has no Wi-Fi to change.");
+            fg(id(st_wifi_icon), col::FAINT);
+          }
+          auto nets = wifi_networks(3);
+          lv_obj_t *nb[] = {id(st_net0), id(st_net1), id(st_net2)};
+          lv_obj_t *nl[] = {id(st_net0_l), id(st_net1_l), id(st_net2_l)};
+          lv_obj_t *nk[] = {id(st_net0_k), id(st_net1_k), id(st_net2_k)};
+          for (int i = 0; i < 3; i++) {
+            bool has = i < (int) nets.size();
+            show(nb[i], has);
+            if (!has) continue;
+            set_text(nl[i], nets[i].ssid + "  #A0A0A0 " + std::to_string(nets[i].rssi) + " dBm#");
+            lv_label_set_recolor(nl[i], true);
+            show(nk[i], nets[i].locked);
+          }
+          show(id(st_nets_title), !nets.empty());
+          bg(id(st_srv_dot), id(online) ? col::GREEN : col::RED);
+          set_text(id(st_srv_info), id(online) ? "Reachable" : "Can't reach it: scans wait on the scanner");
+
+          uint32_t up = esphome::millis() / 60000;
+          std::string upt = up < 60 ? std::to_string(up) + " min" : std::to_string(up / 60) + " h " + std::to_string(up % 60) + " min";
+          set_text(id(st_about),
+              "#A0A0A0 Firmware#   " + build_date() +
+              "\n#A0A0A0 Running for#   " + upt +
+              "\n#A0A0A0 Address#   " + (w.has ? w.ip : std::string("—")) +
+              "\n#A0A0A0 Pantry server#   " + (id(online) ? "reachable" : "not reachable") +
+              "\n#A0A0A0 Settings#   also in the Pantry app: More › Wall scanner");
+
+  # "This scanner hangs in": one of the places from the server.
+  - id: pick_home
+    parameters: { i: int }
+    then:
+      - if:
+          condition:
+            lambda: "return i < (int) pantry::places.size();"
+          then:
+            - lambda: 'pantry::set_str("location", pantry::places[i]);'
+            - script.execute: apply_settings
+
+  # pantry::settings → this scanner's entities (which HA and its page show), then the board's.
+  - id: apply_settings
+    then:
+      - lambda: |-
+          using namespace pantry;
+          auto &s = settings;
+          applying = true;
+          if ((int) id(sleep_after_s).state != s.sleep_after) id(sleep_after_s).make_call().set_value(s.sleep_after).perform();
+          if ((int) id(brightness_pct).state != s.brightness) id(brightness_pct).make_call().set_value(s.brightness).perform();
+          if (id(location_name).state != s.location) id(location_name).make_call().set_value(s.location).perform();
+          applying = false;
+      - script.execute: apply_board_settings
+      - script.execute: paint_settings
+
+  # The settings only a board has (night hours, scanner mode and beeps, volume): the
+  # board's yaml extends this. Nothing to do in the simulator.
+  - id: apply_board_settings
+    then:
+      - logger.log: { format: "No board settings to apply", level: VERY_VERBOSE }
+
+  # Install the firmware uploaded in the app (pantry::fw_path, fw_md5): the board's
+  # yaml extends this with ota.http_request. The simulator can't.
+  - id: fw_update
+    then:
+      - logger.log: { format: "No firmware updates here", level: INFO }
+
+  # Switch Wi-Fi: the board's yaml extends this with wifi.configure.
+  - id: wifi_join
+    parameters: { ssid: string, password: string }
+    then:
+      - lambda: 'pantry::set_text(id(st_wifi_msg), "This one has no Wi-Fi to change.");'
+
+  # A network from the list (i), or one by name (-1).
+  - id: open_join
+    parameters: { i: int }
+    then:
+      - lambda: |-
+          auto nets = pantry::wifi_networks(3);
+          bool known = i >= 0 && i < (int) nets.size();
+          lv_textarea_set_text(id(ta_ssid), known ? nets[i].ssid.c_str() : "");
+          lv_textarea_set_text(id(ta_pw), "");
+          lv_textarea_set_password_mode(id(ta_pw), true);
+          pantry::set_text(id(lbl_show_pw), "Show");
+          pantry::set_text(id(st_wifi_msg), "If it can't connect within a minute, it goes back to the network it has.");
+          lv_keyboard_set_textarea(id(kb)->obj, known ? id(ta_pw) : id(ta_ssid));
+      - lvgl.page.show: { id: wifi_page, animation: MOVE_LEFT, time: 200ms }
+
+  - id: join_now
+    then:
+      - if:
+          condition:
+            lambda: 'return strlen(lv_textarea_get_text(id(ta_ssid))) > 0;'
+          then:
+            - script.execute:
+                id: wifi_join
+                ssid: !lambda 'return std::string(lv_textarea_get_text(id(ta_ssid)));'
+                password: !lambda 'return std::string(lv_textarea_get_text(id(ta_pw)));'
+          else:
+            - lambda: 'pantry::set_text(id(st_wifi_msg), "Type the network''s name first.");'
+
+  # Check in with the server: status and changes up, settings and commands down.
+  - id: device_sync
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: "return id(online);"
+          then:
+            - http_request.post:
+                url: ${server}/api/device
+                request_headers:
+                  Authorization: Bearer ${token}
+                  Content-Type: application/json
+                body: !lambda |-
+                  auto w = pantry::wifi_now();
+                  return pantry::checkin_body(w.ssid, w.rssi, w.ip, pantry::last.title);
+                capture_response: true
+                max_response_buffer_size: 2048
+                on_response:
+                  then:
+                    - if:
+                        condition:
+                          lambda: |-
+                            if (response->status_code != 200) return false;
+                            pantry::synced_once = true;
+                            pantry::changed.clear();
+                            return pantry::parse_checkin(body);
+                        then:
+                          - script.execute: apply_settings
+                          # A stocktake may have started or ended: the summary says which.
+                          - script.execute: fetch_summary
+                    - script.execute: run_commands
+
+  # Commands from the app: "Beep it" (where is it?) and "Restart".
+  - id: run_commands
+    then:
+      - lambda: |-
+          auto cmds = pantry::commands;
+          pantry::commands.clear();
+          for (auto &c : cmds) {
+            if (c == "beep") id(feedback)->execute(std::string("find"));
+            if (c == "restart") id(want_restart) = true;
+            if (c == "update" && !pantry::fw_path.empty()) id(fw_update).execute();
+          }
+      - if:
+          condition:
+            lambda: "return id(want_restart);"
+          then:
+            - lambda: 'ESP_LOGI("pantry", "Restarting, as asked");'
+            - delay: 1s
+            - lambda: "App.safe_reboot();"
+
+interval:
+  - interval: 15s
+    then:
+      - script.execute: device_sync
