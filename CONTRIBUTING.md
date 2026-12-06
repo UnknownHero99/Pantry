@@ -44,3 +44,8 @@ then `esphome/tools/build-firmware.sh`.
 
 One change per pull request, with a short description of what it does and how you tried it.
 Screenshots help for anything on screen.
+
+## Releases
+
+Bump `version` in `package.json`, commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+GitHub Actions builds the image as `:0.2.0` and `:0.2`; write the release notes on GitHub from the tag.

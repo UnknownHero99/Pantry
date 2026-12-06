@@ -81,7 +81,13 @@ Then, when you want them:
   firmware. Make it a device token in **More → Users & devices** first.
 - **Home Assistant:** a to-do list, a daily reminder and sensors ([Home Assistant](#home-assistant)).
 
-Every push to `master` builds `ghcr.io/unknownhero99/pantry:latest` (amd64 + arm64) in GitHub Actions. To run your own checkout instead, use `docker compose up -d --build`.
+Every push to `master` builds `ghcr.io/unknownhero99/pantry:latest` (amd64 + arm64) in GitHub Actions,
+and every [release](https://github.com/UnknownHero99/Pantry/releases) also as its version (`:0.1.0`, `:0.1`).
+`latest` follows development; to update only when you choose, set
+`PANTRY_IMAGE=ghcr.io/unknownhero99/pantry:0.1` in `.env`. To run your own checkout instead, use
+`docker compose up -d --build`.
+
+A new wall scanner firmware can need a newer server: update Pantry first, then the scanner.
 
 Data (SQLite DB + cached product photos) lives in `./data` → `/data` in the container.
 
