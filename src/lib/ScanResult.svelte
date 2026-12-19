@@ -3,7 +3,7 @@
 	 * One scan reply, drawn like the wall's result card (see scanReply in
 	 * src/lib/server/inventory.js for the fields).
 	 */
-	let { r, onadjust, onundo, onfix } = $props();
+	let { r, onadjust, onundo, onfix, onaway } = $props();
 
 	const pkg = $derived(!!r.pkg);
 	const ok = $derived(r.status === 'ok');
@@ -51,7 +51,7 @@
 	</div>
 
 	{#if pkg && ok && !undo}
-		<div class="text">Packed {r.packed}{#if r.use_by} · use by <b style="color: {r.use_by_days < 0 ? 'var(--bad)' : r.use_by_days <= 7 ? 'var(--warn)' : 'inherit'}">{r.use_by}</b>{/if}</div>
+		<div class="text">Packed {r.packed}{#if r.use_by}{' '}· use by <b style="color: {r.use_by_days < 0 ? 'var(--bad)' : r.use_by_days <= 7 ? 'var(--warn)' : 'inherit'}">{r.use_by}</b>{/if}</div>
 	{/if}
 
 	{#if ok}
@@ -74,8 +74,15 @@
 		<div class="text">{r.mode === 'in' ? `Counted as 1${r.location ? ` in ${r.location}` : ''}. ` : ''}Name it now while it's in your hand.</div>
 		<a class="btn" href="/product/{r.product_id}">Name it</a>
 	{:else if r.status === 'empty' && r.event_id && !pkg}
-		<div class="text">The app thinks there were none left, so this one was probably never scanned in.</div>
-		<button onclick={() => onfix(r)}>It was there, fix count</button>
+		<!-- Most often a bag being unpacked on TAKE OUT, so putting it away comes first. -->
+		<div class="text">The app had none left. Unpacking shopping, or was one there all along?</div>
+		<div class="actions" style="margin-top: 0">
+			<button onclick={() => onaway(r)}>Putting it away</button>
+			<button class="ghost" onclick={() => onfix(r)}>It was there</button>
+		</div>
+	{:else if r.status === 'empty'}
+		<div class="text">{r.detail}</div>
+		<button onclick={() => onaway(r)}>Putting it back</button>
 	{:else if r.detail}
 		<div class="text">{r.detail}</div>
 	{/if}

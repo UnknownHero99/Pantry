@@ -71,8 +71,21 @@ export function shortDate(isoDate) {
 	return `${+d} ${MONTHS[+m - 1]}`;
 }
 
-export function today() {
-	const d = new Date();
+/** "9 Nov", or "9 Nov 2027" outside this year: how the app writes a date (labels keep 9.11.26). */
+export function niceDate(isoDate, now = new Date()) {
+	if (!isoDate) return '';
+	const [y, m, d] = isoDate.slice(0, 10).split('-');
+	return `${+d} ${MONTHS[+m - 1]}${+y === now.getFullYear() ? '' : ` ${y}`}`;
+}
+
+/** A UTC database timestamp ("2026-12-19 22:03:00") in local time: "19 Dec, 23:03". */
+export function niceTime(ts) {
+	const d = new Date(ts.replace(' ', 'T') + 'Z');
+	return `${niceDate(today(d))}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** The local calendar day, as 2026-12-19. */
+export function today(d = new Date()) {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 

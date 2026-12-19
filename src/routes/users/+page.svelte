@@ -1,9 +1,10 @@
 <script>
 	import { enhance } from '$app/forms';
+	import { niceDate, today } from '$lib/format.js';
 
 	let { data, form } = $props();
 	let copied = $state(false);
-	const day = (ts) => (ts ? new Date(ts.replace(' ', 'T') + 'Z').toLocaleDateString([], { dateStyle: 'medium' }) : 'never');
+	const day = (ts) => (ts ? niceDate(today(new Date(ts.replace(' ', 'T') + 'Z'))) : 'never');
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(form.token);
@@ -29,7 +30,7 @@
 	{#each data.users as u (u.id)}
 		<details class="user">
 			<summary class="line">
-				<span><b>{u.username}</b>{#if u.id === data.me.id} <span class="muted">· you</span>{/if}</span>
+				<span><b>{u.username}</b>{#if u.id === data.me.id}{' '}<span class="muted">· you</span>{/if}</span>
 				<span class="muted">{u.is_admin ? 'Admin' : 'Member'}</span>
 			</summary>
 			<form method="POST" action="?/reset" use:enhance class="actions">

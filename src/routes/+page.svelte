@@ -231,7 +231,7 @@
 				{@const d = daysUntil(i.best_before)}
 				<a class="line" href="/product/{i.product_id}" style="color: inherit">
 					<span>{i.name} ×{i.n} <span class="dim">· {amount(i.sum, i.unit)}{i.location ? ` · ${i.location}` : ''}</span></span>
-					<b class="warn" style="color: {d < 0 ? 'var(--bad)' : ''}">{days(d)}</b>
+					<b class="warn" style="color: {d < 0 ? 'var(--bad)' : ''}; white-space: nowrap">{days(d)}</b>
 				</a>
 			{/each}
 		</section>

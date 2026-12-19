@@ -11,17 +11,23 @@
 # swaps cards per state, and a fixed bottom bar with TAKE OUT | PUT AWAY and
 # UNDO. pantry_ui.h holds the data and text helpers the lambdas use.
 #
-# http_request blocks the main loop (and so the screen) while it waits, so
-# nothing here waits on the internet: a new barcode is looked up by the
-# server in the background, and this unit polls for the result.
+# http_request blocks the main loop (and so the screen) while it waits, so the
+# requests made all the time (scans, −/+, lookups, the offline queue, the
+# check-in, the summary) go through pantry_net.h instead: background threads
+# that keep the connection open, and net_poll draws their answers. What's left
+# on http_request is tapped for (fix count, UNDO list, places, naming…). Nothing
+# waits on the internet either: a new barcode is looked up by the server in the
+# background, and this unit polls for the result.
 
 esphome:
   includes:
     - pantry_ui.h
+    - pantry_net.h
   on_boot:
     priority: -100
     then:
       - lambda: |-
+          pantry::net::start("${server}", "${token}");   // requests off the screen's loop
           pantry::no_scroll(id(main_page)->obj);
           pantry::no_scroll(id(night_page)->obj);
           pantry::queue_load();   // scans still waiting when it went down
@@ -48,6 +54,7 @@ globals:
   - { id: asleep, type: bool, initial_value: "false" }
   - { id: undo_event, type: int, initial_value: "0" }     # what UNDO and −/+ act on
   - { id: fix_event, type: int, initial_value: "0" }      # the nothing-in-stock scan "fix count" corrects
+  - { id: away_code, type: std::string, initial_value: '""' }  # what "Putting it away" sends again as a put-away
   - { id: hint_thaw, type: bool, initial_value: "false" } # the shared home row shows THAW (else the inbox)
   - { id: undo_open, type: bool, initial_value: "false" } # the UNDO list is showing
   - { id: last_try, type: std::string, initial_value: '""' }
@@ -62,8 +69,6 @@ globals:
   # − / + taps on the result card not sent yet, and for which scan.
   - { id: pending_by, type: int, initial_value: "0" }
   - { id: pending_event, type: int, initial_value: "0" }
-  - { id: sending_by, type: int, initial_value: "0" }
-  - { id: sending_event, type: int, initial_value: "0" }
   # Set by render_reply. Kept here because ESPHome emits some actions above the
   # pantry_ui.h include, where pantry:: isn't visible yet.
   - { id: photo_url, type: std::string, initial_value: '""' }
@@ -494,25 +499,37 @@ lvgl:
                                       - label: { id: lbl_count, text: "", text_font: f72b }
                                       - label: { id: lbl_count_s, text: "", text_font: f44b, hidden: true }
                                       - label: { id: lbl_left, text: "left", text_color: 0xB0B0B0 }
+                                # Nothing in stock: most often a bag being unpacked with the scanner
+                                # still on TAKE OUT, so putting it away comes first.
                                 - obj:
                                     id: empty_row
                                     width: 100%
                                     height: SIZE_CONTENT
                                     hidden: true
-                                    layout: { type: flex, flex_flow: row, pad_column: 12 }
+                                    layout: { type: flex, flex_flow: row, pad_column: 10 }
                                     widgets:
                                       - button:
-                                          id: btn_fix
+                                          id: btn_away
                                           flex_grow: 1
                                           height: 64
                                           radius: 14
                                           bg_color: 0xF2F1EE
                                           widgets:
-                                            - label: { text: "It was there, fix count", align: CENTER, text_font: f22b, text_color: 0x202020 }
+                                            - label: { id: lbl_away, text: "Putting it away", align: CENTER, text_font: f22b, text_color: 0x202020 }
+                                          on_click:
+                                            - script.execute: put_away_instead
+                                      - button:
+                                          id: btn_fix
+                                          width: 170
+                                          height: 64
+                                          radius: 14
+                                          bg_color: 0x3A3A3A
+                                          widgets:
+                                            - label: { text: "It was there", align: CENTER, text_font: f22b, text_color: 0xF2F1EE }
                                           on_click:
                                             - script.execute: fix_count
                                       - button:
-                                          width: 140
+                                          width: 110
                                           height: 64
                                           radius: 14
                                           bg_opa: TRANSP
@@ -1301,7 +1318,7 @@ script:
               show(rows[i], has); show(names[i], has); show(nums[i], has);
               if (!has) continue;
               auto &q = queue[n - 1 - i];   // newest first
-              set_text(names[i], short_code(q.code));
+              set_text(names[i], queue_name(q.code));
               fg(names[i], col::TEXT);
               set_text(nums[i], q.in ? "in" : "out");
               fg(nums[i], q.in ? col::BLUE_TEXT : col::RED_TEXT);
@@ -1437,7 +1454,7 @@ script:
 
           show(id(res_text), empty || !ok);
           set_text(id(res_text), empty ? (r.event_id == 0 ? r.detail
-                                     : "The pantry thinks there were none left, so this one was probably never scanned in.")
+                                     : "Pantry had none left. Unpacking shopping, or was one there all along?")
                                    : r.detail);
 
           bool counts = ok;
@@ -1458,9 +1475,14 @@ script:
             set_text(id(lbl_prev), std::to_string(r.prev));
             set_text(id(lbl_count), std::to_string(r.count));
             set_text(id(lbl_count_s), std::to_string(r.count));
-            show(id(lbl_count), !pkg);
-            show(id(lbl_count_s), pkg);
-            fg(id(lbl_count), r.count == 0 && r.mode != "in" ? col::AMBER : col::TEXT);
+            // The smaller number when a banner goes under the card ("That was the last one"):
+            // the big one was cut off at the bottom once the place button was there too.
+            bool compact = pkg || (ok && !undo && (r.last_one || !r.older.empty()));
+            show(id(lbl_count), !compact);
+            show(id(lbl_count_s), compact);
+            uint32_t count_col = r.count == 0 && r.mode != "in" ? col::AMBER : col::TEXT;
+            fg(id(lbl_count), count_col);
+            fg(id(lbl_count_s), pkg ? col::TEXT : count_col);
             set_text(id(lbl_left), pkg ? r.left_text : "left");
             show(id(lbl_left), pkg || r.mode == "out");
           }
@@ -1468,9 +1490,13 @@ script:
           show(id(stepper_col), stepper);
           set_text(id(lbl_more), cnt ? "HERE" : r.mode == "in" ? "ADDED" : "TAKEN");
           if (stepper && cnt) id(paint_count_units).execute();
-          else if (stepper) id(paint_units).execute(r.units);
+          // Taps made while the last ones were on their way are still to add.
+          else if (stepper) id(paint_units).execute(r.units + (id(pending_event) == r.event_id ? id(pending_by) : 0));
 
-          show(id(empty_row), empty && r.event_id > 0);
+          // A package label already taken out has no count to fix: only putting it back.
+          show(id(empty_row), empty);
+          show(id(btn_fix), empty && r.event_id > 0);
+          set_text(id(lbl_away), r.event_id > 0 ? "Putting it away" : "Putting it back");
           show(id(bar_return), !in && ok);
 
           // Banner under the card
@@ -1561,45 +1587,23 @@ script:
             - script.execute: show_offline
             - script.execute: { id: feedback, kind: offline }
           else:
-            # Light and tick at once: the request below holds the screen, LED and speaker
-            # until the server answers, which on weak Wi-Fi takes a moment. The short
-            # delay lets them start first; the result's own sound follows.
+            # Light and tick at once; the result's own sound follows with the answer.
             - script.execute: { id: feedback, kind: read }
-            - delay: 40ms
-            # Taps on the last card still waiting go first, so they count for that scan.
+            # Taps on the last card still waiting go first (the same queue), so they count
+            # for that scan.
             - script.stop: send_adjust
             - script.execute: flush_adjust
-            - script.wait: flush_adjust
-            # Its id goes with it, so if the reply is lost and it's queued and sent
-            # again, the server still books it once.
-            - lambda: "pantry::pending = pantry::new_scan(code, id(mode_in));"
-            - http_request.post:
-                url: ${server}/api/scan?summary=1   # the tiles come back with it: one request per scan
-                request_headers:
-                  Authorization: Bearer ${token}
-                  Content-Type: application/json
-                json: !lambda |-
-                  root["code"] = code;
-                  root["mode"] = id(mode_in) ? "in" : "out";
-                  root["scan_id"] = pantry::pending.id;
-                  root["device"] = "wall";
-                  root["default_location"] = id(location_name).state;
-                  root["async_lookup"] = true;
-                capture_response: true
-                max_response_buffer_size: 4096   # the reply and the tiles
-                on_response:
-                  then:
-                    - lambda: |-
-                        if (response->status_code != 200 || !pantry::parse_reply(body, pantry::last))
-                          pantry::error_reply("Server error", "HTTP " + to_string(response->status_code));
-                    - script.execute: render_reply
-                on_error:
-                  then:
-                    - lambda: |-
-                        id(online) = false;
-                        pantry::enqueue(pantry::pending);
-                    - script.execute: show_offline
-                    - script.execute: { id: feedback, kind: offline }
+            # Sent in the background (pantry_net.h): the screen keeps going meanwhile, and
+            # net_poll draws the answer. Its id goes with it, so if the answer is lost and
+            # it's queued and sent again, the server still books it once.
+            - lambda: |-
+                auto q = pantry::new_scan(code, id(mode_in));
+                std::string body = "{\"code\":" + pantry::jstr(code) + ",\"mode\":\"" + (q.in ? "in" : "out") +
+                                   "\",\"scan_id\":" + std::to_string(q.id) + ",\"device\":\"wall\",\"default_location\":" +
+                                   pantry::jstr(id(location_name).state) + ",\"async_lookup\":true}";
+                // The tiles come back with it: one request per scan.
+                pantry::inflight[pantry::net::send(pantry::net::SCAN, "POST", "/api/scan?summary=1", body)] = q;
+            - script.execute: sending_watch
 
   # A new barcode: the server is asking Open Food Facts, check back each second.
   - id: poll_lookup
@@ -1609,28 +1613,11 @@ script:
           count: 15
           then:
             - delay: 1s
-            - if:
-                condition:
-                  lambda: 'return pantry::last.status == "lookup";'
-                then:
-                  - http_request.get:
-                      url: !lambda 'return "${server}/api/scan/" + to_string(pantry::last.event_id) + "?summary=1";'
-                      request_headers:
-                        Authorization: Bearer ${token}
-                      capture_response: true
-                      max_response_buffer_size: 4096   # the reply and the tiles
-                      on_response:
-                        then:
-                          - if:
-                              condition:
-                                lambda: |-
-                                  pantry::Reply r;
-                                  if (response->status_code != 200 || !pantry::parse_reply(body, r)) return false;
-                                  if (r.status == "lookup" || r.event_id != pantry::last.event_id) return false;
-                                  pantry::last = r;
-                                  return true;
-                              then:
-                                - script.execute: render_reply
+            # One ask at a time; net_poll draws the answer once it isn't "lookup" any more.
+            - lambda: |-
+                using namespace pantry;
+                if (last.status == "lookup" && !net::pending(net::LOOKUP))
+                  net::send(net::LOOKUP, "GET", "/api/scan/" + std::to_string(last.event_id) + "?summary=1", "", last.event_id);
 
   # The −/+ after a scan: "bought six", "took two". Changes that scan itself.
   # The stepper's number and the counts beside it, for `units` moved by this scan:
@@ -1720,33 +1707,13 @@ script:
           condition:
             lambda: "return id(pending_by) != 0 && id(pending_event) > 0;"
           then:
+            # In the background; net_poll repaints with the server's count (it takes no
+            # more than the shelf has) if that card is still up.
             - lambda: |-
-                id(sending_event) = id(pending_event);
-                id(sending_by) = id(pending_by);
+                int ev = id(pending_event);
+                pantry::net::send(pantry::net::ADJUST, "POST", "/api/scan/" + std::to_string(ev) + "/adjust?summary=1",
+                                  "{\"by\":" + std::to_string(id(pending_by)) + "}", ev);
                 id(pending_by) = 0;
-            - http_request.post:
-                url: !lambda 'return "${server}/api/scan/" + to_string(id(sending_event)) + "/adjust?summary=1";'
-                request_headers:
-                  Authorization: Bearer ${token}
-                  Content-Type: application/json
-                json: !lambda 'root["by"] = id(sending_by);'
-                capture_response: true
-                max_response_buffer_size: 4096   # the reply and the tiles
-                on_response:
-                  then:
-                    # The server's count wins (it takes no more than the shelf has). Only
-                    # repainted if that card is still up; a new scan may have replaced it.
-                    - if:
-                        condition:
-                          lambda: |-
-                            if (response->status_code != 200 || id(sending_event) != pantry::last.event_id) return false;
-                            return pantry::parse_reply(body, pantry::last);
-                        then:
-                          - script.execute: render_reply
-                on_error:
-                  then:
-                    - lambda: "id(online) = false;"
-                    - script.execute: paint_status
 
   # Download photo_url into img_product. One already coming for the same product carries
   # on (a held barcode is read twice a second); any other one in progress is dropped,
@@ -1786,6 +1753,47 @@ script:
                           lambda: "return response->status_code == 200 && pantry::parse_reply(body, pantry::last);"
                         then:
                           - script.execute: render_reply
+
+  # "Putting it away" on the nothing-in-stock card: a bag being unpacked with the scanner
+  # still on TAKE OUT. That scan becomes a put-away (the server drops the empty take-out,
+  # so History doesn't flag the counts), and PUT AWAY stays on for the rest of the bag.
+  # A package label already taken out is simply scanned again as a put-away.
+  - id: put_away_instead
+    then:
+      - lambda: |-
+          id(away_code) = !pantry::last.code.empty() ? pantry::last.code : pantry::last_code;
+          id(mode_in) = true;
+          id(pa_left) = 120;
+          pantry::trip.clear();
+          id(undo_event) = 0;
+      - script.execute: paint_mode
+      - if:
+          condition:
+            lambda: "return id(fix_event) > 0 && id(online);"
+          then:
+            - http_request.post:
+                url: !lambda 'return "${server}/api/scan/" + to_string(id(fix_event)) + "/away?summary=1";'
+                request_headers:
+                  Authorization: Bearer ${token}
+                capture_response: true
+                max_response_buffer_size: 4096   # the reply and the tiles
+                on_response:
+                  then:
+                    - lambda: |-
+                        if (response->status_code != 200 || !pantry::parse_reply(body, pantry::last))
+                          pantry::error_reply("Server error", "HTTP " + to_string(response->status_code));
+                        else
+                          pantry::remember_name(id(away_code), pantry::last);
+                    - script.execute: render_reply
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(online) = false;
+                        pantry::enqueue(pantry::new_scan(id(away_code), true));
+                    - script.execute: show_offline
+                    - script.execute: { id: feedback, kind: offline }
+          else:
+            - lambda: "if (!id(away_code).empty()) id(handle_scan)->execute(id(away_code));"
 
   # "That was the last one" tapped: put it on the shopping list (until it's put away again).
   - id: list_last
@@ -2088,70 +2096,83 @@ script:
             - script.execute: render_reply
 
   # Also the "is the server back?" probe while offline.
+  # The home screen's tiles, in the background (pantry_net.h); net_poll paints them when
+  # they changed, and finds the server again after it was away.
   - id: fetch_summary
-    mode: single
     then:
-      - http_request.get:
-          url: ${server}/api/summary
-          request_headers:
-            Authorization: Bearer ${token}
-          capture_response: true
-          max_response_buffer_size: 2048
-          on_response:
-            then:
-              - lambda: |-
-                  using namespace pantry;
-                  if (response->status_code == 200 && parse_summary(body)) id(paint_summary).execute();
-              - if:
-                  condition:
-                    lambda: "return !id(online) && response->status_code == 200;"
-                  then:
-                    - lambda: "id(online) = true;"
-                    - script.execute: flush_queue
-              - script.execute: paint_side
-          on_error:
-            then:
-              - lambda: "id(online) = false;"
+      - lambda: |-
+          using namespace pantry;
+          if (!net::pending(net::SUMMARY)) net::send(net::SUMMARY, "GET", "/api/summary");
 
-  # Send the scans that piled up while the server was away, oldest first.
+  # Send the scans that piled up while the server was away, oldest first, one at a
+  # time: net_poll sends the next once the server has this one, and runs queue_done
+  # when they're all in.
   - id: flush_queue
-    mode: single
     then:
       - script.execute: paint_status
-      - while:
-          condition:
-            lambda: "return id(online) && !pantry::queue.empty();"
-          then:
-            - http_request.post:
-                url: ${server}/api/scan
-                request_headers:
-                  Authorization: Bearer ${token}
-                  Content-Type: application/json
-                json: !lambda |-
-                  auto &q = pantry::queue.front();
-                  root["code"] = q.code;
-                  root["mode"] = q.in ? "in" : "out";
-                  root["scan_id"] = q.id;
-                  if (q.at) root["at"] = q.at;   // when it was scanned, not now
-                  root["device"] = "wall";
-                  root["default_location"] = id(location_name).state;
-                  root["async_lookup"] = true;
-                on_response:
-                  then:
-                    # Dropped only once the server has it (or never will); a server
-                    # error or a refused token keeps it and stops until the next try.
-                    - lambda: |-
-                        if (!pantry::queue_answered(response->status_code)) id(online) = false;
-                on_error:
-                  then:
-                    - lambda: "id(online) = false;"
+      - lambda: |-
+          using namespace pantry;
+          if (!id(online) || queue.empty() || net::pending(net::QUEUE)) return;
+          auto &q = queue.front();
+          std::string body = "{\"code\":" + jstr(q.code) + ",\"mode\":\"" + (q.in ? "in" : "out") +
+                             "\",\"scan_id\":" + std::to_string(q.id) +
+                             (q.at ? ",\"at\":" + std::to_string(q.at) : std::string()) +   // when it was scanned, not now
+                             ",\"device\":\"wall\",\"default_location\":" + jstr(id(location_name).state) +
+                             ",\"async_lookup\":true}";
+          net::send(net::QUEUE, "POST", "/api/scan", body, (int) q.id);
+
+  - id: queue_done
+    then:
       - script.execute: paint_status
+      - script.execute: paint_side
       - if:
           condition:
             lambda: "return pantry::queue.empty() && !lv_obj_has_flag(id(offline_card), LV_OBJ_FLAG_HIDDEN);"
           then:
             - script.execute: show_idle
             - script.execute: fetch_summary
+
+  # No answer 150 ms after a scan (a slow moment on the Wi-Fi): say so on the card, with
+  # the name if this unit knows the code, rather than leave the last screen up as if the
+  # scan hadn't been read. The answer replaces it as soon as it comes.
+  - id: sending_watch
+    mode: restart
+    then:
+      - delay: 150ms
+      - if:
+          condition:
+            lambda: "return !pantry::inflight.empty();"
+          then:
+            - script.execute: show_sending
+
+  - id: show_sending
+    then:
+      - script.stop: return_home
+      - lambda: |-
+          using namespace pantry;
+          if (inflight.empty()) return;
+          const Queued &q = inflight.rbegin()->second;   // the newest
+          for (auto o : {id(home_card), id(lookup_card), id(unknown_card), id(offline_card), id(undo_card), id(place_card), id(banner)})
+            show(o, false);
+          id(undo_open) = false;
+          show(id(res_card), true);
+          bg(id(res_card), id(mode_in) ? col::CARD_IN : col::CARD);
+          border(id(res_card), col::DIM);
+          fg(id(chip_icon), col::MUTED);
+          fg(id(chip_text), col::MUTED);
+          set_text(id(chip_icon), "\U000F0150");
+          set_text(id(chip_text), q.in ? "PUTTING AWAY · SENDING…" : "TAKING OUT · SENDING…");
+          std::string name = name_for(q.code);
+          set_text(id(res_name), name.empty() ? pretty_code(q.code) : name);
+          set_text(id(res_meta), "Waiting for the pantry to answer");
+          show(id(res_meta), true);
+          show(id(img_product), false);
+          show(id(media_icon), true);
+          set_text(id(media_icon), is_package(q.code) ? "\U000F04FC" : "\U000F0072");
+          show(id(lbl_pkg_code), false);
+          for (auto o : {id(btn_place), id(btn_name_cnt), id(pkg_tiles), id(res_text), id(count_row), id(stepper_col), id(empty_row), id(bar_return)})
+            show(o, false);
+      - script.execute: paint_side
 
   # Beep / light for a scan: read (the instant one, before the server answers),
   # out, in, undo, lookup, unknown, empty, error, offline.
@@ -2266,6 +2287,92 @@ script:
             - lvgl.page.show: { id: main_page, animation: FADE_IN, time: 300ms }
 
 interval:
+  # Answers to the background requests (pantry_net.h), drawn here on the screen's loop.
+  # The wait itself never holds the screen: only this, once an answer is in.
+  - interval: 16ms
+    then:
+      - lambda: |-
+          using namespace pantry;
+          net::Result r;
+          while (net::take(r)) {
+            if (r.status == 0) ESP_LOGW("net", "%s: no answer after %u ms", net::kind_name(r.kind), (unsigned) r.ms);
+            else if (r.ms > 300) ESP_LOGW("net", "%s: %d in %u ms (slow)%s", net::kind_name(r.kind), r.status, (unsigned) r.ms, r.reused ? "" : ", new connection");
+            else ESP_LOGD("net", "%s: %d in %u ms%s", net::kind_name(r.kind), r.status, (unsigned) r.ms, r.reused ? ", kept connection" : "");
+            switch (r.kind) {
+              case net::SCAN: {
+                Queued q{};
+                auto it = inflight.find(r.seq);
+                if (it != inflight.end()) {
+                  q = it->second;
+                  inflight.erase(it);
+                }
+                if (r.status == 0) {
+                  // No answer: kept, and sent again once the server is back (once: it has an id).
+                  id(online) = false;
+                  if (q.id) enqueue(q);
+                  id(show_offline)->execute();
+                  id(feedback)->execute(std::string("offline"));
+                  break;
+                }
+                if (r.status != 200 || !parse_reply(r.body, last)) error_reply("Server error", "HTTP " + std::to_string(r.status));
+                else remember_name(q.code, last);   // for the offline list and "Sending…"
+                last_code = q.code;
+                id(render_reply)->execute();
+                break;
+              }
+              case net::LOOKUP: {
+                Reply x;
+                if (r.status != 200 || !parse_reply(r.body, x)) break;
+                if (x.status == "lookup" || x.event_id != last.event_id || last.status != "lookup") break;
+                last = x;
+                remember_name(x.code, x);   // found by the lookup: named from now on
+                id(render_reply)->execute();
+                break;
+              }
+              case net::ADJUST:
+                if (r.status == 0) {
+                  id(online) = false;
+                  id(paint_status)->execute();
+                } else if (r.status == 200 && r.tag == last.event_id && parse_reply(r.body, last)) {
+                  id(render_reply)->execute();   // the server's count, if that card is still up
+                }
+                break;
+              case net::QUEUE:
+                // Dropped only once the server has it (or never will); a server error or a
+                // refused token keeps it and stops until the next try.
+                if (r.status == 0) id(online) = false;
+                else if (!queue.empty() && queue.front().id == (uint32_t) r.tag && !queue_answered(r.status)) id(online) = false;
+                if (id(online) && !queue.empty()) id(flush_queue)->execute();
+                else id(queue_done)->execute();
+                break;
+              case net::SUMMARY: {
+                if (r.status == 0) {
+                  id(online) = false;
+                  break;
+                }
+                bool back = !id(online) && r.status == 200;
+                bool fresh = r.status == 200 && r.body != summary_body && parse_summary(r.body);
+                if (fresh) {
+                  summary_body = r.body;
+                  id(paint_summary)->execute();
+                }
+                if (back) {
+                  id(online) = true;
+                  id(flush_queue)->execute();
+                }
+                if (fresh || back) id(paint_side)->execute();
+                break;
+              }
+              case net::CHECKIN:
+                checkin_status = r.status;
+                checkin_reply = std::move(r.body);
+                id(checkin_done)->execute();
+                break;
+              default:
+                break;
+            }
+          }
+
   # A photo download that has run for 10 s has stalled: drop it, show the icon.
   - interval: 2s
     then:

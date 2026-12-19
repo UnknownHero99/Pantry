@@ -1,5 +1,6 @@
 <script>
 	import { enhance } from '$app/forms';
+	import { niceDate } from '$lib/format.js';
 	let { data } = $props();
 	const code = (c) => (c?.length === 13 ? `${c[0]} ${c.slice(1, 7)} ${c.slice(7)}` : c);
 </script>
@@ -18,7 +19,7 @@
 				<span class="thumb" style="background: var(--warn-bg); color: var(--warn)">?</span>
 				<span style="min-width: 0">
 					<div class="nm" style="letter-spacing: 0.5px">{code(p.codes?.split(', ')[0])}</div>
-					<div class="sm">scanned {p.created_at.slice(0, 10).split('-').reverse().join('.')}</div>
+					<div class="sm">scanned {niceDate(p.created_at)}</div>
 				</span>
 			</a>
 			<a class="btn" href="/product/{p.id}" style="width: auto; min-height: 40px; padding: 0 14px; font-size: 14px">Name it</a>

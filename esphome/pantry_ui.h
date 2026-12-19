@@ -88,6 +88,13 @@ struct Summary {
 inline Summary summary;
 // A scan reply brought the tiles along (?summary=1): render_reply repaints them.
 inline bool summary_fresh = false;
+// The last GET /api/summary as it came: the next one is only painted if it differs.
+// Cleared when a scan reply brings tiles, as the screen no longer shows that one.
+inline std::string summary_body;
+// The check-in's answer for checkin_done (pantry-settings.yaml), and the changes it sent.
+inline int checkin_status = 0;
+inline std::string checkin_reply;
+inline std::map<std::string, std::string> checkin_sent;
 
 inline Summary read_summary(JsonObject o) {
   Summary s;
@@ -176,6 +183,7 @@ inline bool parse_reply(const std::string &body, Reply &r) {
     if (o["summary"].is<JsonObject>()) {
       summary = read_summary(o["summary"]);
       summary_fresh = true;
+      summary_body.clear();
     }
     return true;
   });
@@ -240,7 +248,6 @@ struct Queued {
 };
 constexpr size_t QUEUE_MAX = 40;
 inline std::vector<Queued> queue;
-inline Queued pending;   // the scan being sent right now (handle_scan runs one at a time)
 
 inline Queued new_scan(const std::string &code, bool in) {
   uint32_t id = esphome::random_uint32();
@@ -568,6 +575,46 @@ inline std::string short_code(const std::string &code) {
   if (code.size() > 8) return code.substr(0, 1) + " " + code.substr(1, 6) + " …";
   return code;
 }
+
+// Names for the offline queue: what each code scanned here turned out to be, so
+// WAITING TO SEND reads "Nutella" rather than "8 000500 …". The most recent
+// NAMES_MAX are kept, in RAM: a Wi-Fi drop is the usual offline, not a restart.
+struct KnownName {
+  std::string code, name;
+};
+constexpr size_t NAMES_MAX = 80;
+inline std::vector<KnownName> known_names;
+
+inline void remember_name(const std::string &code, const Reply &r) {
+  if (code.empty() || r.title.empty() || r.is_new || r.mode == "undo") return;
+  if (r.status != "ok" && r.status != "empty" && r.status != "count") return;   // not unknown, lookup, error
+  for (auto it = known_names.begin(); it != known_names.end(); ++it) {
+    if (it->code == code) {
+      known_names.erase(it);
+      break;
+    }
+  }
+  if (known_names.size() >= NAMES_MAX) known_names.erase(known_names.begin());
+  known_names.push_back(KnownName{code, r.title});
+}
+
+/** The name this unit knows for a code, or "". */
+inline std::string name_for(const std::string &code) {
+  for (auto it = known_names.rbegin(); it != known_names.rend(); ++it)
+    if (it->code == code) return is_package(code) ? it->name + " #" + package_no(code) : it->name;
+  return "";
+}
+
+/** One row of the offline queue: the name if this unit has seen the code, else the code. */
+inline std::string queue_name(const std::string &code) {
+  std::string n = name_for(code);
+  return n.empty() ? short_code(code) : n;
+}
+
+// Scans sent and not answered yet, by request number (pantry_net.h), oldest first; and
+// the code of the scan whose answer is on screen ("Putting it back" sends it again).
+inline std::map<uint32_t, Queued> inflight;
+inline std::string last_code;
 
 inline std::string join(const std::vector<std::string> &v, const char *sep, size_t max) {
   std::string out;

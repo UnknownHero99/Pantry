@@ -312,8 +312,10 @@ flash again. After that, update over Wi-Fi.
 
 Or use the ESPHome dashboard in Home Assistant: copy `pantry-scanner.yaml`,
 `pantry-ui.yaml` (the screens), `pantry-settings.yaml` (its settings screens),
-`pantry-feedback.yaml` (LED and scan sounds), `pantry_ui.h` and `scanner-page.js` (its own
-page) into its config folder. The board shows up in HA with a backlight light, a "Last
+`pantry-feedback.yaml` (LED and scan sounds), `pantry_ui.h`, `pantry_net.h` (its requests
+to the app, off the screen's loop) and `scanner-page.js` (its own page) into its config
+folder. The server address is the app's `http://` address and port on your network, not
+the public `https://` one. The board shows up in HA with a backlight light, a "Last
 scan" sensor and its settings. It takes its clock from HA, or from the internet (NTP) when
 it isn't in HA.
 

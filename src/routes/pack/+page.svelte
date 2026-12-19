@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import PrintPanel from '$lib/PrintPanel.svelte';
 	import { drawLabel, printerKind, labelLength, supported } from '$lib/printer.js';
-	import { today, addDays, fmtDate, span } from '$lib/format.js';
+	import { today, addDays, niceDate, span } from '$lib/format.js';
 
 	let { data, form } = $props();
 
@@ -154,7 +154,7 @@
 		{/if}
 		<p class="muted" style="font-size: 12px; margin: 6px 0 0">
 			{#if picked?.shelf_days}{picked.name} usually keeps {span(picked.shelf_days)}; remembered from last time.{:else}The app remembers this for next time.{/if}
-			Packed {packedAt === today() ? 'today' : fmtDate(packedAt)} ·
+			Packed {packedAt === today() ? 'today' : niceDate(packedAt)} ·
 			<button type="button" class="linkish" style="font-size: 12px" onclick={() => (editPacked = !editPacked)}>{editPacked ? 'done' : 'change'}</button>
 		</p>
 		{#if editPacked}

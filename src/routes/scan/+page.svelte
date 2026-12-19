@@ -50,7 +50,9 @@
 		return res.json();
 	}
 
+	let lastCode = '';
 	async function onscan(code) {
+		lastCode = code;
 		if (mode === 'in') deadline = Date.now() + REVERT_MS; // restart the countdown
 		const body = { code, mode, device: 'phone', location: location || undefined };
 		// A first-time barcode waits on Open Food Facts; say so instead of looking stuck.
@@ -84,6 +86,18 @@
 	}
 	async function onfix(r) {
 		try { show(await api(`/api/scan/${r.event_id}/fix`)); } catch {}
+	}
+	// "Putting it away" on a nothing-in-stock result: unpacking on TAKE OUT. That scan
+	// becomes a put-away and PUT AWAY stays on for the rest of the bag. A package label
+	// already taken out has no event to turn round, so it's simply scanned again.
+	async function onaway(r) {
+		const code = r.code || lastCode;
+		setMode('in');
+		last = null; // turned round, so it doesn't stay under EARLIER as "none in stock"
+		if (r.event_id) {
+			try { return show(await api(`/api/scan/${r.event_id}/away`)); } catch {}
+		}
+		if (code) await onscan(code);
 	}
 	async function onundo(r) {
 		try {
@@ -154,7 +168,7 @@
 		{#if queued}<p class="note warn">{queued} scan{queued === 1 ? '' : 's'} saved offline, sending when you're back on Wi-Fi.</p>{/if}
 
 		{#if last}
-			<div><ScanResult r={last} {onadjust} {onundo} {onfix} /></div>
+			<div><ScanResult r={last} {onadjust} {onundo} {onfix} {onaway} /></div>
 		{:else}
 			<p class="muted" style="text-align: center; margin: 22px 0">
 				{mode === 'in' ? 'Scan each item as you put it away.' : 'Scan a barcode or a food label.'}

@@ -2,7 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import {
 	product, updateProduct, deleteProduct, mergeProduct, barcodesFor, addBarcode, removeBarcode,
-	itemsFor, removeItem, places, adjust, onHand, relookup, moveProduct, savePhoto
+	itemsFor, removeItem, places, adjust, onHand, relookup, moveProduct, savePhoto, undo
 } from '$lib/server/inventory.js';
 import { shareEnabled, shareable, shareProduct, productUrl } from '$lib/server/share.js';
 
@@ -111,8 +111,15 @@ export const actions = {
 		const f = await request.formData();
 		adjust(id(params), Number(f.get('location_id')), Number(f.get('delta')));
 	},
+	/** "Used" on a package; it answers with the event, so a wrong tap can be undone right there. */
 	removeItem: async ({ request }) => {
-		removeItem(Number((await request.formData()).get('item_id')));
+		const item = Number((await request.formData()).get('item_id'));
+		const event = removeItem(item);
+		return event ? { used: { item, event } } : undefined;
+	},
+	undoUsed: async ({ request }) => {
+		undo(Number((await request.formData()).get('event')));
+		return { undone: true };
 	},
 	merge: async ({ request, params }) => {
 		const into = Number((await request.formData()).get('into'));

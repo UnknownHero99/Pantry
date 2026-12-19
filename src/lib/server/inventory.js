@@ -637,6 +637,19 @@ export function fixDrift(eventId) {
 	return scanReply(e.id);
 }
 
+/**
+ * "Putting it away" on the nothing-in-stock screen: the scan was meant as PUT AWAY
+ * (unpacking with the scanner still on TAKE OUT). The OUT moved nothing, so it's
+ * marked undone and isn't a "counts are off" in History; the code is booked as one
+ * put away, where it would have come from.
+ */
+export async function putAwayInstead(eventId) {
+	const e = q("SELECT * FROM events WHERE id = ? AND type = 'out' AND delta = 0 AND item_id IS NULL AND undone = 0").get(eventId);
+	if (!e?.code) return null;
+	q('UPDATE events SET undone = 1 WHERE id = ?').run(e.id);
+	return scan({ code: e.code, mode: 'in', device: e.device, location: e.location_id ?? undefined });
+}
+
 // ── photos, moving ──────────────────────────────────────────────────────
 
 /** Save a photo taken on the phone (already shrunk to a JPEG there) as the product's image. */
@@ -709,12 +722,13 @@ export function itemsFor(productId) {
 
 export function removeItem(id) {
 	const it = q("SELECT * FROM items WHERE id = ? AND status = 'in'").get(id);
-	if (!it) return;
-	tx(() => {
+	if (!it) return null;
+	const event = tx(() => {
 		q("UPDATE items SET status = 'out', removed_at = datetime('now') WHERE id = ?").run(id);
-		logEvent({ type: 'out', product_id: it.product_id, item_id: id, location_id: it.location_id, delta: -1, device: 'app' });
+		return logEvent({ type: 'out', product_id: it.product_id, item_id: id, location_id: it.location_id, delta: -1, device: 'app' });
 	});
 	changed();
+	return event;
 }
 
 // ── undo / history ──────────────────────────────────────────────────────
@@ -890,10 +904,20 @@ function pruneTicks() {
 	q(`DELETE FROM shop_ticks WHERE key NOT IN (${keys.map(() => '?').join(',') || "''"})`).run(...keys);
 }
 
-/** Something typed in on the Shopping page: "lemons", "bread". */
+/**
+ * Something typed in on the Shopping page: "lemons", "bread". A product it already
+ * knows ("Nutella") goes on as that product, like the wall's "last one": with its
+ * photo and count, and it leaves the list when it's scanned in.
+ */
 export function addExtra(name) {
 	name = String(name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
 	if (!name) return;
+	const p = q('SELECT * FROM products WHERE needs_review = 0 AND name = ? COLLATE NOCASE ORDER BY id LIMIT 1').get(name);
+	if (p) {
+		if (!onList(p)) q('INSERT OR IGNORE INTO shop_extra (name, kind, product_id, who) VALUES (?, ?, ?, ?)').run(p.name, p.kind, p.id, currentWho());
+		changed();
+		return;
+	}
 	// Already on as a one-off: once is enough.
 	if (q('SELECT 1 FROM shop_extra WHERE product_id IS NULL AND name = ? COLLATE NOCASE').get(name)) return;
 	q('INSERT INTO shop_extra (name, kind, who) VALUES (?, ?, ?)').run(name, guessKind(name, null), currentWho());

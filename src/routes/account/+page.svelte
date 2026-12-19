@@ -1,6 +1,7 @@
 <script>
 	import { enhance } from '$app/forms';
 	import { signOut } from '$lib/signout.js';
+	import { niceTime } from '$lib/format.js';
 
 	let { data, form } = $props();
 
@@ -10,7 +11,7 @@
 		const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
 		return os ? `${browser} · ${os}` : browser;
 	}
-	const when = (ts) => new Date(ts.replace(' ', 'T') + 'Z').toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+	const when = niceTime;
 </script>
 
 <svelte:head><title>Account · Pantry</title></svelte:head>
@@ -20,7 +21,7 @@
 	More
 </a>
 <h1 class="page">{data.me.username}</h1>
-<p class="lede">{data.me.admin ? 'Admin' : 'Member'}{#if data.me.admin} · <a href="/users">Users &amp; devices</a>{/if}</p>
+<p class="lede">{data.me.admin ? 'Admin' : 'Member'}{#if data.me.admin}{' '}· <a href="/users">Users &amp; devices</a>{/if}</p>
 
 <section class="card">
 	<h2>Change password</h2>
@@ -46,7 +47,7 @@
 		{#each data.sessions as s (s.id)}
 			<div class="line" style="align-items: center; border-bottom: 1px solid var(--surface-2); padding: 8px 0">
 				<span>
-					<b>{device(s.agent ?? '')}</b>{#if s.current} <span class="muted">· this device</span>{/if}
+					<b>{device(s.agent ?? '')}</b>{#if s.current}{' '}<span class="muted">· this device</span>{/if}
 					<div class="muted" style="font-size: 13px">{s.ip ?? ''} · last seen {when(s.seen_at)}</div>
 				</span>
 				{#if !s.current}

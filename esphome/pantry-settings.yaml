@@ -811,38 +811,37 @@ script:
           else:
             - lambda: 'pantry::set_text(id(st_wifi_msg), "Type the network''s name first.");'
 
-  # Check in with the server: status and changes up, settings and commands down.
+  # Check in with the server: status and changes up, settings and commands down. In the
+  # background (pantry_net.h), so a slow check-in never holds up the screen; net_poll
+  # hands the answer to checkin_done.
   - id: device_sync
-    mode: single
+    then:
+      - lambda: |-
+          using namespace pantry;
+          if (!id(online) || net::pending(net::CHECKIN)) return;
+          auto w = wifi_now();
+          checkin_sent = changed;   // dropped from `changed` once the server has them
+          net::send(net::CHECKIN, "POST", "/api/device", checkin_body(w.ssid, w.rssi, w.ip, last.title));
+
+  - id: checkin_done
     then:
       - if:
           condition:
-            lambda: "return id(online);"
+            lambda: |-
+              using namespace pantry;
+              if (checkin_status != 200) return false;
+              synced_once = true;
+              // What was sent is done with; a setting changed again since stays to send.
+              for (auto &kv : checkin_sent) {
+                auto it = changed.find(kv.first);
+                if (it != changed.end() && it->second == kv.second) changed.erase(it);
+              }
+              return parse_checkin(checkin_reply);
           then:
-            - http_request.post:
-                url: ${server}/api/device
-                request_headers:
-                  Authorization: Bearer ${token}
-                  Content-Type: application/json
-                body: !lambda |-
-                  auto w = pantry::wifi_now();
-                  return pantry::checkin_body(w.ssid, w.rssi, w.ip, pantry::last.title);
-                capture_response: true
-                max_response_buffer_size: 2048
-                on_response:
-                  then:
-                    - if:
-                        condition:
-                          lambda: |-
-                            if (response->status_code != 200) return false;
-                            pantry::synced_once = true;
-                            pantry::changed.clear();
-                            return pantry::parse_checkin(body);
-                        then:
-                          - script.execute: apply_settings
-                          # A stocktake may have started or ended: the summary says which.
-                          - script.execute: fetch_summary
-                    - script.execute: run_commands
+            - script.execute: apply_settings
+            # A stocktake may have started or ended: the summary says which.
+            - script.execute: fetch_summary
+      - script.execute: run_commands
 
   # Commands from the app: "Beep it" (where is it?) and "Restart".
   - id: run_commands

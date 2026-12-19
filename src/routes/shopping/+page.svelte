@@ -44,7 +44,7 @@
 			? who(i) || 'one-off'
 			: [
 					[i.brand?.toLowerCase() === i.name.toLowerCase() ? '' : i.brand, i.size].filter(Boolean).join(' '),
-					i.extra != null ? `ran out · ${who(i) || 'one-off'}` : `have ${i.total} of ${i.min}`
+					i.extra != null ? `${i.total ? `have ${i.total}` : 'ran out'} · ${who(i) || 'one-off'}` : `have ${i.total} of ${i.min}`
 				]
 					.filter(Boolean)
 					.join(' · ');
@@ -52,6 +52,7 @@
 
 	let name = $state('');
 	let adding = $state(false);
+	let addBox = $state();
 </script>
 
 <div class="head">
@@ -80,11 +81,14 @@
 			await update();
 			name = '';
 			adding = false;
+			// Bread, lemons, eggs: the keyboard stays up for the next one.
+			addBox?.focus();
 		};
 	}}
 >
-	<input type="text" name="name" bind:value={name} placeholder="Add something: bread, lemons…" autocomplete="off" maxlength="80" aria-label="Add to the shopping list" />
+	<input type="text" name="name" bind:this={addBox} bind:value={name} placeholder="Add something: bread, lemons…" autocomplete="off" maxlength="80" aria-label="Add to the shopping list" list="known" />
 	<button class="cta" disabled={!name.trim() || adding}>Add</button>
+	<datalist id="known">{#each data.known as k}<option value={k}></option>{/each}</datalist>
 </form>
 
 {#snippet item(i, ticked)}
@@ -132,7 +136,7 @@
 {:else}
 	<section class="banner blue" style="margin-top: 18px">
 		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7M5 10v10h14V10" /></svg>
-		<span style="flex: 1">Back home? Scan it all in; things leave the list once they're in stock. "Done shopping" clears what you typed in.</span>
+		<span style="flex: 1">Back home? Scan it all in; things leave the list once they're in stock. "Done shopping" clears ticked one-offs like bread.</span>
 		<a class="btn" href="/scan?mode=in" style="width: auto; min-height: 44px; padding: 0 14px; font-size: 14px">Put away</a>
 	</section>
 {/if}
@@ -142,6 +146,8 @@
 	.progress span { display: block; height: 100%; background: var(--good); transition: width 0.25s; }
 	.add { display: flex; gap: 8px; margin-top: 14px; }
 	.add input { flex: 1; min-width: 0; }
+	/* Suggestions show as you type; no dropdown arrow over the placeholder. */
+	.add input::-webkit-calendar-picker-indicator { display: none !important; }
 	.add button { width: auto; min-height: 48px; padding: 0 18px; font-size: 16px; }
 	.pick { display: flex; align-items: center; gap: inherit; flex: 1; min-width: 0; cursor: pointer; }
 	.tick { width: 26px; height: 26px; margin: 0; accent-color: var(--good); flex: none; }

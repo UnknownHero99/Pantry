@@ -4,7 +4,7 @@
 	import { enhance } from '$app/forms';
 	import PrintPanel from '$lib/PrintPanel.svelte';
 	import { shrinkPhoto } from '$lib/photo.js';
-	import { amount, fmtDate, ago, daysUntil } from '$lib/format.js';
+	import { amount, niceDate, ago, daysUntil } from '$lib/format.js';
 
 	let { data, form } = $props();
 	const p = $derived(data.product);
@@ -107,7 +107,7 @@
 			{`NEW BARCODE${data.seen ? ` · SCANNED ${data.seen.device === 'wall' ? 'AT THE WALL' : 'ON A PHONE'} ${data.seen.ago.toUpperCase()}` : ''}`}
 		</div>
 		<div class="t" style="letter-spacing: 1px; color: var(--warn-ink)">{code(data.barcodes[0])}</div>
-		<div class="text">Not in Open Food Facts or its sister databases.{#if where} {where}.{/if}</div>
+		<div class="text">Not in Open Food Facts or its sister databases.{#if where}{' '}{where}.{/if}</div>
 	</section>
 	{#if form?.notFound}<p class="note warn">Still not in Open Food Facts. Name it yourself.</p>{/if}
 
@@ -151,7 +151,7 @@
 
 	{#if form?.saved}
 		<p class="note good" style="margin: 0 0 12px">
-			Saved.{#if data.nextToName} <a href="/product/{data.nextToName}">Next to name ({data.toName}) →</a>{/if}
+			Saved.{#if data.nextToName}{' '}<a href="/product/{data.nextToName}">Next to name ({data.toName}) →</a>{/if}
 		</p>
 	{/if}
 
@@ -225,6 +225,14 @@
 		</form>
 	{/if}
 
+	{#if form?.used}
+		<form method="POST" action="?/undoUsed" use:enhance={keep} class="note good" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 0">
+			<span>#{String(form.used.item).padStart(6, '0')} used.</span>
+			<input type="hidden" name="event" value={form.used.event} />
+			<button class="linkish">Undo</button>
+		</form>
+	{/if}
+
 	{#if data.items.length}
 		<div class="caps">
 			<span>Packages · oldest first</span>
@@ -239,7 +247,7 @@
 					<div class="info">
 						<div class="nm">#{String(i.id).padStart(6, '0')} · {amount(i.amount, i.unit)} · {i.location ?? ''}</div>
 						<div class="sm" style="white-space: normal">
-							packed {fmtDate(i.packed_at)} ({ago(i.packed_at)}){#if i.best_before} · use by <span style="color: {d < 0 ? 'var(--bad)' : d < 14 ? 'var(--warn)' : 'inherit'}">{fmtDate(i.best_before)}</span>{/if}
+							packed {niceDate(i.packed_at)} ({ago(i.packed_at)}){#if i.best_before}{' '}· use by <span style="color: {d < 0 ? 'var(--bad)' : d < 14 ? 'var(--warn)' : 'inherit'}">{niceDate(i.best_before)}</span>{/if}
 							{#if i.note}<br />{i.note}{/if}
 						</div>
 					</div>
@@ -316,6 +324,8 @@
 		</form>
 	</details>
 
+	<!-- Home-made food goes by its labels; barcodes only if it ever had one. -->
+	{#if !p.homemade || data.barcodes.length}
 	<details class="panel" style="margin-top: 10px">
 		<summary class="caps" style="margin: 0"><span>Barcodes · {data.barcodes.length}</span><span aria-hidden="true">▾</span></summary>
 		<div class="sub" style="margin-top: 8px">Scanning any of these counts as this product.</div>
@@ -331,6 +341,7 @@
 			<button class="ghost" style="flex: 0 0 auto; width: auto">Add</button>
 		</form>
 	</details>
+	{/if}
 
 	<details class="panel" style="margin-top: 10px">
 		<summary class="caps" style="margin: 0"><span>Merge or delete</span><span aria-hidden="true">▾</span></summary>
